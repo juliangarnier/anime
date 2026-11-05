@@ -1,5 +1,6 @@
 import {
   expect,
+  getChildAtIndex,
 } from '../utils.js';
 
 import {
@@ -442,6 +443,84 @@ suite('Scroll', () => {
     });
   });
 
+  test('ScrollObserver automatically infers target from chained timeline child', resolve => {
+    const observer = onScroll();
+    const tl = createTimeline({
+      autoplay: observer,
+      // The first add must not synchronously relink the observer.
+      composition: false,
+    }).add('#target-id', {
+      x: 100,
+    });
+    utils.sync(() => {
+      const [ $target ] = utils.$('#target-id');
+      expect(observer.target).to.equal($target);
+      tl.revert();
+      resolve();
+    });
+  });
+
+  test('An unmatched explicit target falls back to body instead of a timeline child', async () => {
+    const observer = onScroll({ target: '#missing-scroll-target' });
+    const tl = createTimeline({ autoplay: observer, composition: false }).add('#target-id', { x: 100 });
+    try {
+      await new Promise(resolve => utils.sync(resolve));
+      expect(observer.target).to.equal(document.body);
+    } finally {
+      tl.revert();
+    }
+  });
+
+  test('Early refresh does not evaluate thresholds until the timeline has a target', () => {
+    const targets = [];
+    const observer = onScroll({
+      enter: self => {
+        targets.push(self.target);
+        return 'end start';
+      },
+    });
+    const tl = createTimeline({ autoplay: observer, composition: false });
+    try {
+      observer.refresh();
+      expect(targets).to.deep.equal([]);
+      expect(observer.ready).to.equal(false);
+      tl.add('#target-id', { x: 100 });
+      observer.refresh();
+      const [ $target ] = utils.$('#target-id');
+      expect(targets).to.deep.equal([$target]);
+      expect(observer.ready).to.equal(true);
+    } finally {
+      tl.revert();
+    }
+  });
+
+  test('ScrollObserver can refresh immediately when first linked to a non-DOM animation', () => {
+    const observer = onScroll();
+    const animation = animate({ x: 0 }, { x: 100, autoplay: observer });
+    try {
+      expect(observer.target).to.equal(document.body);
+      expect(observer.refresh()).to.equal(observer);
+    } finally {
+      animation.revert();
+    }
+  });
+
+  test('ScrollObserver falls back to body when relinked without a DOM target', () => {
+    const observer = onScroll();
+    const [ $target ] = utils.$('#target-id');
+    const animation = animate($target, { x: 100, autoplay: observer });
+    const next = animate({ x: 0 }, { x: 100, autoplay: false });
+    try {
+      expect(observer.target).to.equal($target);
+      observer.link(next);
+      expect(observer.target).to.equal(document.body);
+    } finally {
+      observer.revert();
+      animation.revert();
+      next.revert();
+    }
+  });
+
   test('Stops every scroll timer once scrolling stops', async () => {
     const { $container, $target, scrollTo } = createScroller();
     const observer = onScroll({ container: $container, target: $target });
@@ -770,4 +849,30 @@ suite('Scroll', () => {
     }
   });
 
+  test('Timeline revert restores child values and releases the attached observer', () => {
+    const [ $container ] = utils.$('#css-tests');
+    const [ $target ] = utils.$('#target-id');
+    const originalTransform = $target.style.transform;
+    const observer = onScroll({
+      container: '#css-tests',
+      target: '#target-id',
+    });
+    const tl = createTimeline({
+      autoplay: observer,
+    }).add('#target-id', {
+      rotate: 360,
+    });
+    expect(scrollContainers.get($container)).to.not.equal(undefined);
+    expect(observer.reverted).to.equal(false);
+    const child = getChildAtIndex(tl, 0);
+    tl.seek(tl.duration / 2);
+    expect($target.style.transform).to.not.equal(originalTransform);
+    expect(child.cancelled).to.equal(false);
+    // Skip rendering at 0 so this checks value restoration by revert itself.
+    tl.revert(false);
+    expect(scrollContainers.get($container)).to.equal(undefined);
+    expect(observer.reverted).to.equal(true);
+    expect(child.cancelled).to.equal(true);
+    expect($target.style.transform).to.equal(originalTransform);
+  });
 });
