@@ -140,8 +140,6 @@ class ScrollContainer {
         const dy = py - ny;
         this.prevScrollX = nx;
         this.prevScrollY = ny;
-        if (dx) this.backwardX = px > nx;
-        if (dy) this.backwardY = py > ny;
         this.velocity = helpers.round(dt > 0 ? Math.sqrt(dx * dx + dy * dy) / dt : 0, 5);
       }
     }).init();
@@ -237,7 +235,12 @@ class ScrollContainer {
   }
 
   handleScroll() {
+    const previousX = this.scrollX;
+    const previousY = this.scrollY;
     this.updateScrollCoords();
+    // Use the latest movement for directional callbacks between velocity samples.
+    if (previousX !== this.scrollX) this.backwardX = previousX > this.scrollX;
+    if (previousY !== this.scrollY) this.backwardY = previousY > this.scrollY;
     this.wakeTicker.restart();
   }
 
