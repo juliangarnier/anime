@@ -1,6 +1,6 @@
 /**
  * Anime.js - svg - CJS
- * @version v5.0.0-beta.4
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */

@@ -1,6 +1,6 @@
 /**
  * Anime.js - UMD bundle
- * @version v5.0.0-beta.4
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -930,7 +930,7 @@
 
   // The build writes the package version in place of the placeholder, the type stays a string.
   /** @type {string} */
-  const version = '5.0.0-beta.4';
+  const version = '5.0.0';
 
   const globalVersions = { version, engine: null };
 

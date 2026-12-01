@@ -1,6 +1,6 @@
 {
   "name": "animejs",
-  "version": "5.0.0-beta.4",
+  "version": "5.0.0",
   "description": "Fast, versatile and lightweight animation engine for the web",
   "homepage": "https://animejs.com",
   "author": "Julian Garnier <julian@animejs.com>",
