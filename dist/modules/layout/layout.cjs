@@ -1,6 +1,6 @@
 /**
  * Anime.js - layout - CJS
- * @version v4.5.0
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -21,7 +21,8 @@ var globals = require('../core/globals.cjs');
  *   RenderableCallbacks,
  *   TickableCallbacks,
  *   TimelineParams,
- *   TimerParams,
+ *   TimerOptions,
+ *   Callback,
  * } from '../types/index.js'
 */
 
@@ -87,10 +88,12 @@ var globals = require('../core/globals.cjs');
  * @property {LayoutStateParams} [swapAt]
  * @property {LayoutStateParams} [enterFrom]
  * @property {LayoutStateParams} [leaveTo]
+ * @property {Callback<Timeline, void>} [onComplete]
+ * @property {Callback<Timeline, void>} [onPause]
  */
 
 /**
- * @typedef {LayoutSpecificAnimationParams & TimerParams & TickableCallbacks<Timeline> & RenderableCallbacks<Timeline>} LayoutAnimationParams
+ * @typedef {LayoutSpecificAnimationParams & Omit<TimerOptions, 'muted'> & Omit<TickableCallbacks<Timeline>, 'onComplete' | 'onPause'> & RenderableCallbacks<Timeline>} LayoutAnimationParams
  */
 
 /**
@@ -114,6 +117,8 @@ var globals = require('../core/globals.cjs');
  *   clientTop: Number,
  *   width: Number,
  *   height: Number,
+ *   originX: Number,
+ *   originY: Number,
  * }} LayoutNodeProperties
  */
 
@@ -133,6 +138,7 @@ var globals = require('../core/globals.cjs');
  * @property {Boolean} isTarget
  * @property {Boolean} isEntering
  * @property {Boolean} isLeaving
+ * @property {Boolean} isScaling
  * @property {Boolean} hasTransform
  * @property {Array<String>} inlineStyles
  * @property {String|null} inlineTransforms
@@ -155,6 +161,8 @@ var globals = require('../core/globals.cjs');
  * @property {Boolean} measuredIsVisible
  * @property {Boolean} measuredIsRemoved
  * @property {Boolean} measuredIsInsideRoot
+ * @property {Boolean} measuredIsScalable
+ * @property {Boolean} measuredFillsBox
  * @property {LayoutNodeProperties} properties
  * @property {LayoutNode|null} _head
  * @property {LayoutNode|null} _tail
@@ -169,8 +177,41 @@ var globals = require('../core/globals.cjs');
  * @return {void}
  */
 
+/**
+ * @typedef {Object} LayoutTransitionStates
+ * @property {LayoutSnapshot} oldState
+ * @property {LayoutSnapshot} newState
+ */
+
 let layoutId = 0;
 let nodeId = 0;
+
+/** @type {LayoutTransitionStates|null} */
+let activeLayoutTransition = null;
+
+/**
+ * Creates a transition builder that owns its captured layout states.
+ * @param {AutoLayout} layout
+ * @return {(params: LayoutAnimationParams) => Timeline}
+ */
+function createLayoutTransitionBuilder(layout) {
+  const transition = {
+    oldState: layout.oldState,
+    newState: layout.newState,
+  };
+  return params => {
+    const editor = globals.globals.editor;
+    const previousTransition = activeLayoutTransition;
+    globals.globals.editor = null;
+    activeLayoutTransition = transition;
+    try {
+      return layout.animate(params);
+    } finally {
+      activeLayoutTransition = previousTransition;
+      globals.globals.editor = editor;
+    }
+  };
+}
 
 /**
  * @param {DOMTarget} root
@@ -276,6 +317,7 @@ const createNode = ($el, parentNode, state, recycledNode) => {
   node.isTarget = false;
   node.isEntering = false;
   node.isLeaving = false;
+  node.isScaling = false;
   node.isInlined = false;
   node.hasTransform = false;
   node.inlineStyles = [];
@@ -298,6 +340,8 @@ const createNode = ($el, parentNode, state, recycledNode) => {
   node.measuredIsVisible = false;
   node.measuredIsRemoved = false;
   node.measuredIsInsideRoot = false;
+  node.measuredIsScalable = false;
+  node.measuredFillsBox = false;
   node.properties = /** @type {LayoutNodeProperties} */({
     transform: 'none',
     x: 0,
@@ -308,6 +352,8 @@ const createNode = ($el, parentNode, state, recycledNode) => {
     clientTop: 0,
     width: 0,
     height: 0,
+    originX: 0,
+    originY: 0,
   });
   node.layout.properties.forEach(prop => node.properties[prop] = 0);
   node._head = null;
@@ -316,6 +362,36 @@ const createNode = ($el, parentNode, state, recycledNode) => {
   node._next = null;
   return node;
 };
+
+const scalableTags = ['IMG', 'VIDEO', 'CANVAS'];
+
+/**
+ * An image, a video, or a canvas that draws only its content, scaled to its box. Its children,
+ * like the sources of a video, never draw. A scale of its new box then shows its old box exactly,
+ * like a 600px wide photo shown at 300px with a scale of 0.5. A decoration measured in pixels,
+ * like a 1px border, would scale too, so it disqualifies the element.
+ * @param {DOMTarget} $el
+ * @param {CSSStyleDeclaration} style
+ * @param {String} transform The computed transform, read before the measure mutes it
+ * @return {Boolean}
+ */
+const isScalableElement = ($el, style, transform) =>
+  scalableTags.includes($el.tagName) &&
+  style.paddingTop === '0px' && style.paddingRight === '0px' && style.paddingBottom === '0px' && style.paddingLeft === '0px' &&
+  style.borderTopWidth === '0px' && style.borderRightWidth === '0px' && style.borderBottomWidth === '0px' && style.borderLeftWidth === '0px' &&
+  style.borderRadius === '0px' &&
+  style.boxShadow === 'none' &&
+  style.outlineStyle === 'none' &&
+  style.filter === 'none' &&
+  style.backdropFilter === 'none' &&
+  style.clipPath === 'none' &&
+  style.maskImage === 'none' &&
+  style.backgroundImage === 'none' &&
+  style.objectFit !== 'none' && style.objectFit !== 'scale-down' &&
+  !style.objectPosition.includes('px') &&
+  style.scale === 'none' &&
+  style.rotate === 'none' &&
+  !transform.startsWith('matrix3d');
 
 /**
  * @param {LayoutNode} node
@@ -348,6 +424,8 @@ const recordNodeState = (node, $measure, computedStyle, skipMeasurements) => {
   node.measuredHasVisibilityHidden = computedStyle.visibility === 'hidden';
   node.measuredIsVisible = !(node.measuredHasDisplayNone || node.measuredHasVisibilityHidden);
   node.measuredIsRemoved = node.measuredHasDisplayNone || node.measuredHasVisibilityHidden || parentNotRendered;
+  node.measuredIsScalable = !skipMeasurements && isScalableElement($measure, computedStyle, computedTransforms);
+  node.measuredFillsBox = node.measuredIsScalable && computedStyle.objectFit === 'fill';
   // Check if element has adjacent text that would reflow when taken out of flow
   let hasAdjacentText = false;
   let s = $el.previousSibling;
@@ -433,6 +511,9 @@ const recordNodeState = (node, $measure, computedStyle, skipMeasurements) => {
   properties.y = absoluteTop;
   properties.width = width;
   properties.height = height;
+  const origin = node.measuredIsScalable ? computedStyle.transformOrigin.split(' ') : null;
+  properties.originX = origin ? parseFloat(origin[0]) : 0;
+  properties.originY = origin ? parseFloat(origin[1]) : 0;
   return node;
 };
 
@@ -452,12 +533,12 @@ const updateNodeProperties = (node, props) => {
  * @param  {LayoutAnimationTimingsParams} params
  */
 const updateNodeTimingParams = (node, params) => {
-  const easeFunctionResult = values.getFunctionValue(params.ease, node.$el, node.index, node.targets, null, null);
+  const easeFunctionResult = values.getFunctionValue(params.ease, node.$el, node.index, node.targets, null);
   const keyEasing = helpers.isFnc(easeFunctionResult) ? easeFunctionResult : params.ease;
   const hasSpring = !helpers.isUnd(keyEasing) && !helpers.isUnd(/** @type {Spring} */(keyEasing).ease);
   node.ease = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
-  node.duration = hasSpring ? /** @type {Spring} */(keyEasing).settlingDuration : values.getFunctionValue(params.duration, node.$el, node.index, node.targets, null, null);
-  node.delay = values.getFunctionValue(params.delay, node.$el, node.index, node.targets, null, null);
+  node.duration = hasSpring ? /** @type {Spring} */(keyEasing).settlingDuration : values.getFunctionValue(params.duration, node.$el, node.index, node.targets, null);
+  node.delay = values.getFunctionValue(params.delay, node.$el, node.index, node.targets, null);
 };
 
 /**
@@ -556,10 +637,80 @@ const cloneNodeProperties = (node, targetNode, newState) => {
   targetNode.measuredIsRemoved = node.measuredIsRemoved;
   targetNode.measuredHasDisplayNone = node.measuredHasDisplayNone;
   targetNode.measuredHasVisibilityHidden = node.measuredHasVisibilityHidden;
+  targetNode.measuredIsScalable = node.measuredIsScalable;
+  targetNode.measuredFillsBox = node.measuredFillsBox;
   targetNode.hasDisplayNone = node.hasDisplayNone;
   targetNode.isInlined = node.isInlined;
   targetNode.hasVisibilityHidden = node.hasVisibilityHidden;
   return targetNode;
+};
+
+/**
+ * @param {DOMTarget} $el
+ * @param {LayoutNodeProperties} properties
+ */
+const setElementSize = ($el, properties) => {
+  const style = $el.style;
+  style.width = `${properties.width}px`;
+  style.height = `${properties.height}px`;
+  // Overrides user defined min and max to prevents width and height clamping
+  style.minWidth = `auto`;
+  style.minHeight = `auto`;
+  style.maxWidth = `none`;
+  style.maxHeight = `none`;
+};
+
+/**
+ * Whether a scale of the new box shows the old box exactly, at every frame. Content that fills its
+ * box stretches with it at any aspect ratio, like a 40 by 30 canvas that becomes 120 by 30. Other
+ * content, cropped or letterboxed by object-fit, needs the same aspect ratio within 1%.
+ * @param {LayoutNode} oldNode
+ * @param {LayoutNode} newNode
+ * @return {Boolean}
+ */
+const canScaleBetween = (oldNode, newNode) => {
+  const { width: oldWidth, height: oldHeight } = oldNode.properties;
+  const { width: newWidth, height: newHeight } = newNode.properties;
+  if (!oldNode.measuredIsScalable || !newNode.measuredIsScalable || !oldWidth || !oldHeight || !newWidth || !newHeight) return false;
+  if (oldNode.measuredFillsBox && newNode.measuredFillsBox) return true;
+  const ratio = (oldWidth / newWidth) / (oldHeight / newHeight);
+  return ratio > .99 && ratio < 1.01;
+};
+
+/**
+ * The transform of a scaling node: its own transform, then the scale that gives its new box the
+ * size of the box in the given state. Both keyframes take the same list of functions, so they
+ * interpolate pairwise.
+ * @param {String} transform
+ * @param {Number} scaleX
+ * @param {Number} scaleY
+ * @return {String}
+ */
+const getScaledTransform = (transform, scaleX, scaleY) => `${transform === 'none' ? 'matrix(1, 0, 0, 1, 0, 0)' : transform} scale(${scaleX}, ${scaleY})`;
+
+/**
+ * @param {LayoutNodeProperties} oldProperties
+ * @param {LayoutNodeProperties} newProperties
+ * @return {String}
+ */
+const getScaledStartTransform = (oldProperties, newProperties) => getScaledTransform(/** @type {String} */(oldProperties.transform), oldProperties.width / newProperties.width, oldProperties.height / newProperties.height);
+
+/**
+ * The translate that puts the new box of a scaling node, with its start transform, exactly over
+ * its old box. The scale and the old transform act around the transform origin of the new box,
+ * so the position moves by the difference between the two origins.
+ * @param {LayoutNodeProperties} oldProperties
+ * @param {LayoutNodeProperties} newProperties
+ * @return {String}
+ */
+const getScaledStartTranslate = (oldProperties, newProperties) => {
+  const { a, b, c, d } = new DOMMatrix(/** @type {String} */(oldProperties.transform));
+  // The new origin scaled to the old size, measured from the old origin
+  const scaledOriginX = oldProperties.width / newProperties.width * newProperties.originX - oldProperties.originX;
+  const scaledOriginY = oldProperties.height / newProperties.height * newProperties.originY - oldProperties.originY;
+  const x = oldProperties.x + oldProperties.originX - newProperties.originX + a * scaledOriginX + c * scaledOriginY;
+  const y = oldProperties.y + oldProperties.originY - newProperties.originY + b * scaledOriginX + d * scaledOriginY;
+  return `${x}px ${y}px`;
 };
 
 class LayoutSnapshot {
@@ -938,7 +1089,7 @@ class AutoLayout {
     const leaveToSplitParams = splitPropertiesFromParams(params.leaveTo);
     const transitionProperties = params.properties;
     /** @type {Number|FunctionValue} */
-    params.duration = values.setValue(params.duration, 350);
+    params.duration = values.setValue(params.duration, helpers.fromMs(350));
     /** @type {Number|FunctionValue} */
     params.delay = values.setValue(params.delay, 0);
     /** @type {EasingParam|FunctionValue} */
@@ -1047,7 +1198,8 @@ class AutoLayout {
       this.transformAnimation.cancel();
       this.transformAnimation = null;
     }
-    // Record the old state
+    const useFreshSnapshots = !!(globals.globals.editor && globals.globals.editor.addLayoutTransition);
+    if (useFreshSnapshots) this.oldState = new LayoutSnapshot(this);
     this.oldState.record();
     // Cancel any running timeline
     if (this.timeline) {
@@ -1056,6 +1208,7 @@ class AutoLayout {
     }
     // Restore previously captured inline styles
     this.newState.forEachRootNode(restoreNodeInlineStyles);
+    if (useFreshSnapshots) this.newState = new LayoutSnapshot(this);
     return this;
   }
 
@@ -1064,6 +1217,27 @@ class AutoLayout {
    * @return {Timeline}
    */
   animate(params = {}) {
+    const editor = globals.globals.editor;
+    if (editor && editor.addLayoutTransition) return editor.addLayoutTransition(this, params, 'animate', createLayoutTransitionBuilder(this));
+    const editorTransition = activeLayoutTransition && activeLayoutTransition.oldState.layout === this
+      ? activeLayoutTransition : null;
+    const editorControlled = !!(editorTransition && !helpers.isUnd(params.id));
+    const oldState = editorTransition ? editorTransition.oldState : this.oldState;
+    const newState = editorTransition ? editorTransition.newState : this.newState;
+    if (editorTransition && newState.rootNode) {
+      // A rebuild uses the recorded layout, not the temporary styles of its previous frame.
+      if (this.transformAnimation) {
+        this.transformAnimation.cancel();
+        this.transformAnimation = null;
+      }
+      newState.forEachRootNode(restoreNodeInlineStyles);
+      newState.forEachNode(restoreNodeTransform);
+      this.root.classList.remove('is-animated');
+    }
+    /** @type {WAAPIAnimation} */
+    let transformAnimation = null;
+    /** @type {Timeline} */
+    let timeline$1 = null;
     /** @type { LayoutAnimationTimingsParams } */
     const animationTimings = {
       ease: values.setValue(params.ease, this.params.ease),
@@ -1085,27 +1259,32 @@ class AutoLayout {
         }
       }
     }
+    tlParams.muted = false;
     tlParams.onComplete = () => {
       const ap = /** @type {ScrollObserver} */(params.autoplay);
-      const ed = globals.globals.editor;
-      const isScrollControled = (ap && ap.linked) || (ed && ed.showPanel);
-      if (isScrollControled) {
-        if (onComplete) onComplete(this.timeline);
+      if (ap && ap.linked) {
+        if (onComplete) onComplete(timeline$1);
         return;
       }
       // Make sure to call .cancel() after restoreNodeInlineStyles(node); otehrwise the commited styles get reverted
-      if (this.transformAnimation) this.transformAnimation.cancel();
+      if (transformAnimation) transformAnimation.cancel();
       newState.forEachRootNode(node => {
         restoreNodeVisualState(node);
         restoreNodeInlineStyles(node);
       });
+      // The record removed the inline transforms to measure, so put back the ones of the new state
       for (let i = 0, l = transformed.length; i < l; i++) {
         const $el = transformed[i];
-        $el.style.transform = newState.getComputedValue($el, 'transform');
+        const inlineTransforms = newState.getNode($el).inlineTransforms;
+        if (inlineTransforms) {
+          $el.style.transform = inlineTransforms;
+        } else {
+          $el.style.removeProperty('transform');
+        }
       }
       if (this.root.classList.contains('is-animated')) {
         this.root.classList.remove('is-animated');
-        if (onComplete) onComplete(this.timeline);
+        if (onComplete) onComplete(timeline$1);
       }
       // Avoid CSS transitions at the end of the animation by restoring them on the next frame
       requestAnimationFrame(() => {
@@ -1115,18 +1294,23 @@ class AutoLayout {
     };
     tlParams.onPause = () => {
       const ap = /** @type {ScrollObserver} */(params.autoplay);
-      const isScrollControled = ap && ap.linked;
-      if (isScrollControled) {
-        if (onComplete) onComplete(this.timeline);
-        if (onPause) onPause(this.timeline);
+      const isScrollLinked = ap && ap.linked;
+      if (isScrollLinked) {
+        if (onComplete) onComplete(timeline$1);
+        if (onPause) onPause(timeline$1);
+        return;
+      }
+      if (editorControlled) {
+        // Report onPause only when is-animated is set, so this branch matches the native one below.
+        if (onPause && this.root.classList.contains('is-animated')) onPause(timeline$1);
         return;
       }
       if (!this.root.classList.contains('is-animated')) return;
-      if (this.transformAnimation) this.transformAnimation.cancel();
+      if (transformAnimation) transformAnimation.cancel();
       newState.forEachRootNode(restoreNodeVisualState);
       this.root.classList.remove('is-animated');
-      if (onComplete) onComplete(this.timeline);
-      if (onPause) onPause(this.timeline);
+      if (onComplete) onComplete(timeline$1);
+      if (onPause) onPause(timeline$1);
     };
     tlParams.composition = false;
 
@@ -1137,8 +1321,6 @@ class AutoLayout {
     const [ enterFromProps, enterFromTimings ] = splitPropertiesFromParams(enterFromParams);
     const [ leaveToProps, leaveToTimings ] = splitPropertiesFromParams(leaveToParams);
 
-    const oldState = this.oldState;
-    const newState = this.newState;
     const animating = this.animating;
     const swapping = this.swapping;
     const entering = this.entering;
@@ -1150,8 +1332,14 @@ class AutoLayout {
     // Mute old state CSS transitions to prevent wrong properties calculation
     oldState.forEachRootNode(muteNodeTransition);
     // Capture the new state before animation
-    newState.record();
-    newState.forEachRootNode(recordNodeInlineStyles);
+    if (!editorTransition || !newState.rootNode) {
+      newState.record();
+      newState.forEachRootNode(recordNodeInlineStyles);
+    }
+    if (editorControlled) {
+      this.oldState = oldState;
+      this.newState = newState;
+    }
 
     const targets = [];
     const animated = [];
@@ -1318,8 +1506,8 @@ class AutoLayout {
 
       // Computes all values up front so we can check for changes and we don't have to re-compute them inside the animation props
       for (let prop in nodeProperties) {
-        nodeProperties[prop] = values.getFunctionValue(nodeProperties[prop], $el, node.index, node.targets, null, null);
-        oldStateNodeProperties[prop] = values.getFunctionValue(oldStateNodeProperties[prop], $el, oldStateNode.index, oldStateNode.targets, null, null);
+        nodeProperties[prop] = values.getFunctionValue(nodeProperties[prop], $el, node.index, node.targets, null);
+        oldStateNodeProperties[prop] = values.getFunctionValue(oldStateNodeProperties[prop], $el, oldStateNode.index, oldStateNode.targets, null);
       }
 
       // Use a 1px tolerance to detect dimensions changes to prevent width / height animations on barelly visible elements
@@ -1332,7 +1520,9 @@ class AutoLayout {
       // const hiddenStateChanged = (topLevelAdded || newlyRemoved) && wasRemovedBefore !== isRemovedNow;
 
       if (node.isTarget && (!node.measuredIsRemoved && oldStateNode.measuredIsVisible || node.measuredIsRemoved && node.measuredIsVisible)) {
-        if (nodeProperties.transform !== 'none' || oldStateNodeProperties.transform !== 'none') {
+        // A scale changes the size on the compositor. A width and height animation draws the element again on each frame.
+        node.isScaling = node.sizeChanged && node !== rootNode && !node.isEntering && !node.isLeaving && !node.isInlined && canScaleBetween(oldStateNode, node);
+        if (nodeProperties.transform !== 'none' || oldStateNodeProperties.transform !== 'none' || node.isScaling) {
           node.hasTransform = true;
           transformed.push($el);
         }
@@ -1359,6 +1549,8 @@ class AutoLayout {
     });
 
     const timingParams = {
+      // Keep the child animations unmuted so a muted global default does not stop the layout.
+      muted: false,
       delay: (/** @type {HTMLElement} */$el) => newState.getNode($el).delay,
       duration: (/** @type {HTMLElement} */$el) => newState.getNode($el).duration,
       ease: (/** @type {HTMLElement} */$el) => newState.getNode($el).ease,
@@ -1366,9 +1558,9 @@ class AutoLayout {
 
     tlParams.defaults = timingParams;
 
-    this.timeline = timeline.createTimeline(tlParams);
+    timeline$1 = this.timeline = timeline.createTimeline(tlParams);
 
-    // Imediatly return the timeline if no layout changes detected
+    // Immediately return the timeline if no layout changes detected
     if (!animated.length && !transformed.length && !swapping.length) {
       // Make sure to restore all CSS transition if no animation
       restoreLayoutTransition(this.transitionMuteStore);
@@ -1408,14 +1600,8 @@ class AutoLayout {
             $el.style.top = '0px';
           }
         }
-        // Animate dimensions for all elements (including inlined)
-        $el.style.width = `${oldNodeState.width}px`;
-        $el.style.height = `${oldNodeState.height}px`;
-        // Overrides user defined min and max to prevents width and height clamping
-        $el.style.minWidth = `auto`;
-        $el.style.minHeight = `auto`;
-        $el.style.maxWidth = `none`;
-        $el.style.maxHeight = `none`;
+        // Animate dimensions for all elements (including inlined), a scaling element takes its new size and scales from its old one
+        setElementSize($el, newNode.isScaling ? newNode.properties : oldNodeState);
       }
 
       // Restore the scroll position if the oldState differs from the current state
@@ -1436,11 +1622,11 @@ class AutoLayout {
         const animatedProps = {
           composition: 'none',
         };
-        if (oldNodeState.width !== newNodeState.width) {
+        if (!newNode.isScaling && oldNodeState.width !== newNodeState.width) {
           animatedProps.width = [oldNodeState.width, newNodeState.width];
           nodeHasChanged = true;
         }
-        if (oldNodeState.height !== newNodeState.height) {
+        if (!newNode.isScaling && oldNodeState.height !== newNodeState.height) {
           animatedProps.height = [oldNodeState.height, newNodeState.height];
           nodeHasChanged = true;
         }
@@ -1471,13 +1657,7 @@ class AutoLayout {
         const $el = swapping[i];
         const oldNode = oldState.getNode($el);
         const oldNodeProps = oldNode.properties;
-        $el.style.width = `${oldNodeProps.width}px`;
-        $el.style.height = `${oldNodeProps.height}px`;
-        // Overrides user defined min and max to prevents width and height clamping
-        $el.style.minWidth = `auto`;
-        $el.style.minHeight = `auto`;
-        $el.style.maxWidth = `none`;
-        $el.style.maxHeight = `none`;
+        setElementSize($el, oldNodeProps);
         // We don't animate the position of inlined elements
         if (!oldNode.isInlined) {
           $el.style.translate = `${oldNodeProps.x}px ${oldNodeProps.y}px`;
@@ -1494,13 +1674,7 @@ class AutoLayout {
         const newNode = newState.getNode($el);
         const newNodeProps = newNode.properties;
         this.timeline.call(() => {
-          $el.style.width = `${newNodeProps.width}px`;
-          $el.style.height = `${newNodeProps.height}px`;
-          // Overrides user defined min and max to prevents width and height clamping
-          $el.style.minWidth = `auto`;
-          $el.style.minHeight = `auto`;
-          $el.style.maxWidth = `none`;
-          $el.style.maxHeight = `none`;
+          setElementSize($el, newNodeProps);
           // Don't set translate for inlined elements (to avoid text reflow)
           if (!newNode.isInlined) {
             $el.style.translate = `${newNodeProps.x}px ${newNodeProps.y}px`;
@@ -1539,17 +1713,20 @@ class AutoLayout {
       for (let i = 0; i < transformedLength; i++) {
         const $el = transformed[i];
         const node = newState.getNode($el);
+        const oldProperties = oldState.getNode($el).properties;
+        if (node.isScaling) {
+          $el.style.translate = getScaledStartTranslate(oldProperties, node.properties);
         // Don't set translate for inlined elements (to avoid text reflow)
-        if (!node.isInlined) {
-          $el.style.translate = `${oldState.getComputedValue($el, 'x')}px ${oldState.getComputedValue($el, 'y')}px`;
+        } else if (!node.isInlined) {
+          $el.style.translate = `${oldProperties.x}px ${oldProperties.y}px`;
         }
-        $el.style.transform = oldState.getComputedValue($el, 'transform');
+        $el.style.transform = node.isScaling ? getScaledStartTransform(oldProperties, node.properties) : oldProperties.transform;
         if (animatedSwap.includes($el)) {
-          node.ease = values.getFunctionValue(swapAtParams.ease, $el, node.index, node.targets, null, null);
-          node.duration = values.getFunctionValue(swapAtParams.duration, $el, node.index, node.targets, null, null);
+          node.ease = values.getFunctionValue(swapAtParams.ease, $el, node.index, node.targets, null);
+          node.duration = values.getFunctionValue(swapAtParams.duration, $el, node.index, node.targets, null);
         }
       }
-      this.transformAnimation = waapi.waapi.animate(transformed, {
+      transformAnimation = this.transformAnimation = waapi.waapi.animate(transformed, {
         translate: (/** @type {HTMLElement} */$el) => {
           const node = newState.getNode($el);
           // Don't animate translate for inlined elements (to avoid text reflow)
@@ -1558,16 +1735,17 @@ class AutoLayout {
         },
         transform: (/** @type {HTMLElement} */$el) => {
           const newValue = newState.getComputedValue($el, 'transform');
-          if (!animatedSwap.includes($el)) return newValue;
           const oldValue = oldState.getComputedValue($el, 'transform');
           const node = newState.getNode($el);
-          return [oldValue, values.getFunctionValue(swapAtProps.transform, $el, node.index, node.targets, null, null), newValue]
+          if (node.isScaling) return [getScaledStartTransform(oldState.getNode($el).properties, node.properties), getScaledTransform(/** @type {String} */(newValue), 1, 1)];
+          if (!animatedSwap.includes($el)) return [oldValue, newValue];
+          return [oldValue, values.getFunctionValue(swapAtProps.transform, $el, node.index, node.targets, null), newValue]
         },
         autoplay: false,
         // persist: true,
         ...timingParams,
       });
-      this.timeline.sync(this.transformAnimation, 0);
+      this.timeline.sync(transformAnimation, 0);
     }
 
     return this.timeline.init();
@@ -1581,6 +1759,8 @@ class AutoLayout {
   update(callback, params = {}) {
     this.record();
     callback(this);
+    const editor = globals.globals.editor;
+    if (editor && editor.addLayoutTransition) return editor.addLayoutTransition(this, params, 'update', createLayoutTransitionBuilder(this));
     return this.animate(params);
   }
 }
@@ -1590,7 +1770,10 @@ class AutoLayout {
  * @param {AutoLayoutParams} [params]
  * @return {AutoLayout}
  */
-const createLayout = (root, params) => new AutoLayout(root, params);
+const createLayout = (root, params) => {
+  const editor = globals.globals.editor;
+  return editor && editor.addLayout ? editor.addLayout(root, params) : new AutoLayout(root, params);
+};
 
 exports.AutoLayout = AutoLayout;
 exports.createLayout = createLayout;

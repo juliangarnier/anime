@@ -1,4 +1,4 @@
-import { addChild, removeChild } from "../core/helpers.js";
+import { addChild, removeChild } from '../core/helpers.js';
 
 /**
  * @import {
@@ -33,7 +33,11 @@ export const removeWAAPIAnimation = ($el, property, parent) => {
     const matchParent = !parent || nextLookup.parent === parent;
     if (matchTarget && matchProperty && matchParent) {
       anim = nextLookup.animation;
-      try { anim.commitStyles(); } catch {};
+      // A canceled animation has no effect left: its styles were committed when it was canceled, and a
+      // commit now would write the current computed value over later inline changes.
+      if (anim.playState !== 'idle') {
+        try { anim.commitStyles(); } catch {};
+      }
       anim.cancel();
       removeChild(WAAPIAnimationsLookups, nextLookup);
       const lookupParent = nextLookup.parent;
@@ -67,14 +71,19 @@ export const addWAAPIAnimation = (parent, $el, property, keyframes, params) => {
   const animTotalDuration = params.delay + (+params.duration * params.iterations);
   animation.playbackRate = parent._speed;
   if (parent.paused) animation.pause();
-  if (parent.duration < animTotalDuration) {
-    parent.duration = animTotalDuration;
+  if (parent._duration < animTotalDuration) {
+    parent._duration = animTotalDuration;
     parent.controlAnimation = animation;
   }
   parent.animations.push(animation);
   removeWAAPIAnimation($el, property);
   addChild(WAAPIAnimationsLookups, { parent, animation, $el, property, _next: null, _prev: null });
-  const handleRemove = () => removeWAAPIAnimation($el, property, parent);
+  const handleRemove = event => {
+    // Drop a queued finish that outlives a seek, a normal pause at the finished time still completes.
+    if (event.type === 'finish' && animation.playState !== 'finished' &&
+        (parent.completed || animation.currentTime !== event.currentTime)) return;
+    removeWAAPIAnimation($el, property, parent);
+  };
   animation.oncancel = handleRemove;
   animation.onremove = handleRemove;
   if (!parent.persist) {

@@ -1,4 +1,4 @@
-import { createTimeline, svg } from '../../../dist/modules/index.js';
+import { createTimeline, svg } from 'animejs';
 
 const duration = 800;
 

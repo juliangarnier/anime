@@ -13,7 +13,7 @@ export class WAAPIAnimation {
     /** @type {Callback<this>} */
     onComplete: Callback<this>;
     /** @type {Number} */
-    duration: number;
+    _duration: number;
     /** @type {Boolean} */
     muteCallbacks: boolean;
     /** @type {Boolean} */
@@ -45,6 +45,7 @@ export class WAAPIAnimation {
     forEach(callback: ((animation: globalThis.Animation) => any) | string): this;
     set speed(speed: number);
     get speed(): number;
+    get duration(): number;
     set currentTime(time: number);
     get currentTime(): number;
     set progress(progress: number);
@@ -64,16 +65,8 @@ export class WAAPIAnimation {
     complete(): this;
     cancel(): this;
     revert(): this;
-    /**
-     * @typedef {this & {then: null}} ResolvedWAAPIAnimation
-     */
-    /**
-     * @param  {Callback<ResolvedWAAPIAnimation>} [callback]
-     * @return Promise<this>
-     */
-    then(callback?: Callback<this & {
-        then: null;
-    }>): Promise<any>;
+    /** @return {<T = Omit<this, 'then'>>(callback?: (this: void, self: Omit<this, 'then'>) => T) => Promise<Awaited<T>>} */
+    get then(): <T = Omit<this, "then">>(callback?: (this: void, self: Omit<this, "then">) => T) => Promise<Awaited<T>>;
 }
 export namespace waapi {
     export function animate(targets: DOMTargetsParam, params: WAAPIAnimationParams): WAAPIAnimation;

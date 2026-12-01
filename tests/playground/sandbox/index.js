@@ -1,4 +1,4 @@
-import { createTimeline, waapi } from '../../../dist/modules/index.js';
+import { createTimeline, waapi } from 'animejs';
 
 const { animate } = waapi;
 

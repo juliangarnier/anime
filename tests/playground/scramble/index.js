@@ -1,10 +1,10 @@
-import { animate, createTimeline, scrambleText, stagger } from '../../../dist/modules/index.js';
+import { animate, createTimeline, scrambleText, stagger } from 'animejs';
 
 /**
  * @import {
  *   ScrambleTextParams,
  *   AnimationParams,
- * } from '../../../dist/modules/index.js'
+ * } from 'animejs'
  */
 
 /** @type {Array<{ id: String, params: ScrambleTextParams|null, animParams?: AnimationParams }>} */

@@ -2,7 +2,7 @@ import {
   createTimeline,
   stagger,
   utils,
-} from '../../dist/modules/index.js';
+} from 'animejs';
 
 const count = 2024;
 const duration = 10000;
@@ -16,8 +16,9 @@ for (let i = 0; i < count; i++) {
   document.body.appendChild($el);
 }
 
-createTimeline()
+createTimeline({ id: 'Stress test spiral' })
 .add('div', {
+  id: 'Stress test spiral dots',
   x: (_, i) => `${Math.sin(angle(i)) * distance}rem`,
   y: (_, i) => `${Math.cos(angle(i)) * distance}rem`,
   scale: [0, .4, .2, .9, 0],

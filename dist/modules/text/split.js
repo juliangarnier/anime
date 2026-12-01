@@ -1,6 +1,6 @@
 /**
  * Anime.js - text - ESM
- * @version v4.5.0
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -420,6 +420,8 @@ class TextSplitter {
       y = top;
     }
     if (canSplitLines) {
+      // A <br> without a layout box does not break its line, so the spaces next to it stay
+      $el.querySelectorAll('br').forEach($br => $br.getClientRects().length || $br.remove());
       const linesFragment = doc.createDocumentFragment();
       const parents = new Set();
       const clones = [];

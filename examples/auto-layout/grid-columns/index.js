@@ -1,4 +1,4 @@
-import { createLayout, utils, stagger } from '../../../dist/modules/index.js';
+import { createLayout, utils, stagger } from 'animejs';
 
 const $cards = /** @type {HTMLElement} */(document.getElementById('cards'));
 const $buttons = utils.$('.controls fieldset button');
@@ -27,6 +27,7 @@ for (let i = 0; i < colors.length; i++) {
 }
 
 const layout = createLayout($cards, {
+  id: 'Color grid layout',
   duration: 750,
   ease: 'inOutExpo',
 });
@@ -45,6 +46,7 @@ $buttons.forEach($btn => {
       $cards.classList.remove('cols-3', 'cols-4', 'cols-5');
       $cards.classList.add(`cols-${newCols}`);
     }, {
+      id: 'Color grid columns switch',
       delay: stagger([0, 500], { reversed }),
     });
   };

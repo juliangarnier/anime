@@ -1,6 +1,6 @@
 /**
  * Anime.js - timer - CJS
- * @version v4.5.0
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -39,32 +39,92 @@ var engine = require('../engine/engine.cjs');
 
 /**
  * @param  {Timer} timer
- * @return {Timer}
+ * @param  {Boolean} softReset
+ * @param  {Boolean} [isPastEnd] A child of a timeline that starts reversed starts past its end
  */
-const resetTimerProperties = timer => {
+const resetTimerProperties = (timer, softReset, isPastEnd = false) => {
+  // Hold the clock at the end at most, the internal render wrote no value, so the next render writes the end values.
+  if (softReset) timer._currentTime = helpers.min(timer._currentTime, timer._duration);
+  if (isPastEnd) timer._currentTime = timer._duration;
   timer.paused = true;
-  timer.began = false;
-  timer.completed = false;
-  return timer;
+  timer.began = timer.completed = isPastEnd;
+  // Clear the move of the reset render, so a reset timer reads the deltaTime of a new one until its next update.
+  timer._deltaTime = 0;
 };
 
 /**
  * @param  {Timer} timer
- * @return {Timer}
  */
 const reviveTimer = timer => {
-  if (!timer._cancelled) return timer;
+  if (!timer._cancelled) return;
   if (timer._hasChildren) {
     helpers.forEachChildren(timer, reviveTimer);
+    /** @type {Timeline} */(timer).rebuildTakeovers();
   } else {
     helpers.forEachChildren(timer, (/** @type {Tween} tween */tween) => {
-      if (tween._composition !== consts.compositionTypes.none) {
-        composition.composeTween(tween, composition.getTweenSiblings(tween.target, tween.property));
+      // Set NaN so a revived tween writes its value at the next render.
+      // Keep the time of a blend tween that rests on one of its ends, its composition sets its number.
+      if (tween._composition !== consts.compositionTypes.blend || tween._currentTime > 0 && tween._currentTime < tween._changeDuration) tween._currentTime = NaN;
+      if (tween._composition === consts.compositionTypes.blend) {
+        composition.composeTween(tween);
+      } else if (tween._composition === consts.compositionTypes.replace && !timer.parent) {
+        // Leave the replace tweens of a child to its timeline, which composes them again when it is revived.
+        tween._isOverridden = consts.overrideTypes.NONE;
+        tween._changeDuration = tween._updateDuration;
+        composition.composeTween(tween);
       }
     });
   }
   timer._cancelled = 0;
-  return timer;
+};
+
+/**
+ * @template {Timer} T
+ * @param  {T} timer
+ * @param  {Number} time
+ * @param  {Boolean|Number} muteCallbacks
+ * @param  {Boolean|Number} internalRender
+ * @return {T}
+ */
+const seekTimer = (timer, time, muteCallbacks, internalRender) => {
+  // Recompose the tween siblings in case the timer has been cancelled
+  reviveTimer(timer);
+  // If you seek a completed animation, otherwise the next play will starts at 0
+  // Keep it completed on a seek that stays at or past the end, so onComplete does not run again.
+  if (time < timer._duration) timer.completed = false;
+  const isPaused = timer.paused;
+  timer.paused = true;
+  // Give a child that seeks alone the properties that it owns at this time in its timeline.
+  if (timer.parent && !internalRender) /** @type {Timeline} */(timer.parent).updateTakeovers(timer._offset + (time + timer._delay) / timer._speed);
+  // timer, time, muteCallbacks, internalRender, tickMode
+  render.tick(timer, time, ~~muteCallbacks, ~~internalRender, consts.tickModes.AUTO);
+  return isPaused ? timer : timer.resume();
+};
+
+/**
+ * Stretches the timer to a duration in ms, a timeline scales the position of its children itself.
+ * @param  {Timer} timer
+ * @param  {Number} duration
+ * @return {Number|undefined} The time scale when the duration changed
+ */
+const stretchTimer = (timer, duration) => {
+  const currentDuration = timer._duration;
+  const normalizedDuration = helpers.normalizeTime(duration);
+  if (currentDuration === normalizedDuration) return;
+  // Scale by the duration before rounding, so a child scales its delay like its parent instead of like its rounded duration.
+  const timeScale = duration / currentDuration;
+  const count = timer.iterationCount;
+  timer._duration = normalizedDuration;
+  // Move the clock of a playing timer to its scaled time.
+  timer._startTime -= timer._currentTime * (timeScale - 1) / (timer._speed * engine.engine._speed);
+  // Scale the time of the last render, so the next render compares times of the same scale.
+  // Divide by the old duration first, so a time at the end gives the rounded new end exactly.
+  timer._currentTime = timer._currentTime / currentDuration * normalizedDuration;
+  timer._delay = helpers.roundTime(timer._delay * timeScale);
+  timer._loopDelay = helpers.roundTime(timer._loopDelay * timeScale);
+  // Derive the iteration from the new total, a scale on each stretch accumulates drift like 23300.00000000001.
+  timer._iterationDuration = count === 1 ? normalizedDuration : helpers.normalizeTime(count > 1 && count < Infinity ? (normalizedDuration + timer._loopDelay) / count - timer._loopDelay : timer._iterationDuration * timeScale);
+  return timeScale;
 };
 
 let timerId = 0;
@@ -83,7 +143,10 @@ class Timer extends clock.Clock {
    */
   constructor(parameters = {}, parent = null, parentPosition = 0) {
 
-    super(0);
+    // Start _currentTime as negative zero so V8 stores it as a double, then reset it to zero for the public getters.
+    // An integer start moves each timer to a new class at its first decimal time, which makes the reads in render megamorphic.
+    super(-0);
+    this._currentTime = 0;
 
     ++timerId;
 
@@ -96,6 +159,7 @@ class Timer extends clock.Clock {
       loop,
       loopDelay,
       autoplay,
+      muted,
       frameRate,
       playbackRate,
       priority,
@@ -111,26 +175,19 @@ class Timer extends clock.Clock {
 
     const timerInitTime = parent ? 0 : engine.engine._lastTickTime;
     const timerDefaults = parent ? parent.defaults : globals.globals.defaults;
-    const timerDelay = /** @type {Number} */(helpers.isFnc(delay) || helpers.isUnd(delay) ? timerDefaults.delay : +delay);
-    const timerDuration = helpers.isFnc(duration) || helpers.isUnd(duration) ? Infinity : +duration;
+    const timerDelay = helpers.toMs(/** @type {Number} */(helpers.isFnc(delay) || helpers.isUnd(delay) ? timerDefaults.delay : +delay));
+    const timerDuration = helpers.isFnc(duration) || helpers.isUnd(duration) ? Infinity : helpers.toMs(+duration);
     const timerLoop = values.setValue(loop, timerDefaults.loop);
-    const timerLoopDelay = values.setValue(loopDelay, timerDefaults.loopDelay);
+    const timerLoopDelay = helpers.toMs(values.setValue(loopDelay, timerDefaults.loopDelay));
     let timerIterationCount = timerLoop === true ||
                               timerLoop === Infinity ||
                               /** @type {Number} */(timerLoop) < 0 ? Infinity :
                               /** @type {Number} */(timerLoop) + 1;
 
-    let offsetPosition = 0;
-
-    if (parent) {
-      offsetPosition = parentPosition;
-    } else {
-      // Make sure to tick the engine once if not currently running to get up to date engine._lastTickTime
-      // to avoid big gaps with the following offsetPosition calculation
-      if (!engine.engine.reqId) engine.engine.requestTick(helpers.now());
-      // Make sure to scale the offset position with globals.timeScale to properly handle seconds unit
-      offsetPosition = (engine.engine._lastTickTime - engine.engine._startTime) * globals.globals.timeScale;
-    }
+    // Make sure to tick the engine once if not currently running to get up to date engine._lastTickTime
+    // to avoid big gaps with the following _offset calculation
+    // Skip it with useDefaultMainLoop off, the tick takes the frame slot of the next engine.update call.
+    if (!parent && engine.engine.useDefaultMainLoop && !engine.engine.reqId) engine.engine.requestTick(helpers.now());
 
     // Timer's parameters
     /** @type {String|Number} */
@@ -138,11 +195,13 @@ class Timer extends clock.Clock {
     /** @type {Timeline} */
     this.parent = parent;
     // Total duration of the timer
-    this.duration = helpers.clampInfinity(((timerDuration + timerLoopDelay) * timerIterationCount) - timerLoopDelay) || consts.minValue;
+    this._duration = helpers.getTotalDuration(timerDuration, timerLoopDelay, timerIterationCount);
     /** @type {Boolean} */
     this.backwards = false;
     /** @type {Boolean} */
     this.paused = true;
+    /** @type {Boolean} */
+    this.muted = !!(parent && parent.muted) || !!values.setValue(muted, timerDefaults.muted);
     /** @type {Boolean} */
     this.began = false;
     /** @type {Boolean} */
@@ -159,19 +218,23 @@ class Timer extends clock.Clock {
     this.onPause = onPause || timerDefaults.onPause;
     /** @type {Callback<this>} */
     this.onComplete = onComplete || timerDefaults.onComplete;
+    // Swap the callbacks for noop once so render and pause never test a mute flag.
+    if (this.muted) this.onBegin = this.onBeforeUpdate = this.onUpdate = this.onLoop = this.onPause = this.onComplete = consts.noop;
     /** @type {Number} */
-    this.iterationDuration = timerDuration; // Duration of one loop
+    this._iterationDuration = timerDuration; // Duration of one loop
     /** @type {Number} */
     this.iterationCount = timerIterationCount; // Number of loops
     /** @type {Boolean|ScrollObserver} */
     this._autoplay = parent ? false : values.setValue(autoplay, timerDefaults.autoplay);
     /** @type {Number} */
-    this._offset = offsetPosition;
+    this._offset = parent ? parentPosition : engine.engine._lastTickTime - engine.engine._startTime;
     /** @type {Number} */
     this._delay = timerDelay;
     /** @type {Number} */
     this._loopDelay = timerLoopDelay;
+    // Start _iterationTime as a double like _currentTime, a timer then keeps its class at its first decimal time.
     /** @type {Number} */
+    this._iterationTime = -0;
     this._iterationTime = 0;
     /** @type {Number} */
     this._currentIteration = 0; // Current loop index
@@ -198,8 +261,6 @@ class Timer extends clock.Clock {
     /** @type {Number} */
     this._startTime = timerInitTime;
     /** @type {Number} */
-    this._lastTime = timerInitTime;
-    /** @type {Number} */
     this._fps = values.setValue(frameRate, timerDefaults.frameRate);
     /** @type {Number} */
     this._speed = values.setValue(playbackRate, timerDefaults.playbackRate);
@@ -215,27 +276,32 @@ class Timer extends clock.Clock {
     cancelled ? this.cancel() : this.reset(true).play();
   }
 
+  get duration() {
+    return helpers.fromMs(this._duration);
+  }
+
+  get iterationDuration() {
+    return helpers.fromMs(this._iterationDuration);
+  }
+
   get currentTime() {
-    return helpers.clamp(helpers.round(this._currentTime, globals.globals.precision), -this._delay, this.duration);
+    return helpers.fromMs(helpers.clamp(helpers.round(this._currentTime, 0), helpers.min(-this._delay, 0), this._duration));
   }
 
   set currentTime(time) {
-    const paused = this.paused;
-    // Pausing the timer is necessary to avoid time jumps on a running instance
-    this.pause().seek(+time);
-    if (!paused) this.resume();
+    this.seek(+time);
   }
 
   get iterationCurrentTime() {
-    return helpers.clamp(helpers.round(this._iterationTime, globals.globals.precision), 0, this.iterationDuration);
+    return helpers.fromMs(helpers.clamp(helpers.round(this._iterationTime, 0), 0, this._iterationDuration));
   }
 
   set iterationCurrentTime(time) {
-    this.currentTime = (this.iterationDuration * this._currentIteration) + time;
+    this.currentTime = helpers.fromMs((this._iterationDuration + this._loopDelay) * this._currentIteration) + time;
   }
 
   get progress() {
-    return helpers.clamp(helpers.round(this._currentTime / this.duration, 10), 0, 1);
+    return helpers.clamp(helpers.round(this._currentTime / this._duration, 10), 0, 1);
   }
 
   set progress(progress) {
@@ -243,12 +309,11 @@ class Timer extends clock.Clock {
   }
 
   get iterationProgress() {
-    return helpers.clamp(helpers.round(this._iterationTime / this.iterationDuration, 10), 0, 1);
+    return helpers.clamp(helpers.round(this._iterationTime / this._iterationDuration, 10), 0, 1);
   }
 
   set iterationProgress(progress) {
-    const iterationDuration = this.iterationDuration;
-    this.currentTime = (iterationDuration * this._currentIteration) + (iterationDuration * progress);
+    this.iterationCurrentTime = this.iterationDuration * progress;
   }
 
   get currentIteration() {
@@ -256,7 +321,7 @@ class Timer extends clock.Clock {
   }
 
   set currentIteration(iterationCount) {
-    this.currentTime = (this.iterationDuration * helpers.clamp(+iterationCount, 0, this.iterationCount - 1));
+    this.currentTime = helpers.fromMs((this._iterationDuration + this._loopDelay) * helpers.clamp(+iterationCount, 0, this.iterationCount - 1));
   }
 
   get reversed() {
@@ -272,8 +337,10 @@ class Timer extends clock.Clock {
   }
 
   set speed(playbackRate) {
+    const previousSpeed = this._speed;
     super.speed = playbackRate;
-    this.resetTime();
+    // Keep a running timer at the time of its last render, a start from the host clock loses the time since that render.
+    if (this._running) this._startTime += this._currentTime * (1 / previousSpeed - 1 / this._speed) / engine.engine._speed;
   }
 
   /**
@@ -285,17 +352,10 @@ class Timer extends clock.Clock {
     reviveTimer(this);
     if (this._reversed && !this._reverse) this.reversed = false;
     // Rendering before updating the completed flag to prevent skips and to make sure the properties are not overridden
-    // Setting the iterationTime at the end to force the rendering to happend backwards, otherwise calling .reset() on Timelines might not render children in the right order
-    // NOTE: This is only required for Timelines and might be better to move to the Timeline class?
-    this._iterationTime = this.iterationDuration;
     // Set tickMode to tickModes.FORCE to force rendering
-    render.tick(this, 0, 1, ~~softReset, consts.tickModes.FORCE);
+    render.tick(this, 0 - this._delay, 1, ~~softReset, consts.tickModes.FORCE);
     // Reset timer properties after revive / render to make sure the props are not updated again
-    resetTimerProperties(this);
-    // Also reset children properties
-    if (this._hasChildren) {
-      helpers.forEachChildren(this, resetTimerProperties);
-    }
+    resetTimerProperties(this, softReset);
     return this;
   }
 
@@ -309,7 +369,7 @@ class Timer extends clock.Clock {
     // Manually calling .init() on timelines should render all children intial state
     // Forces all children to render once then render to 0 when reseted
     if (!internalRender && this._hasChildren) {
-      render.tick(this, this.duration, 1, ~~internalRender, consts.tickModes.FORCE);
+      render.tick(this, this._duration - this._delay, 1, ~~internalRender, consts.tickModes.FORCE);
     }
     this.reset(internalRender);
     // Make sure to set autoplay to false to child timers so it doesn't attempt to autoplay / link
@@ -328,7 +388,7 @@ class Timer extends clock.Clock {
     // TODO: See if we can safely use engine._lastTickTime here
     // if (!engine.reqId) engine.requestTick(now())
     // this._startTime = engine._lastTickTime - (this._currentTime + this._delay) * timeScale;
-    this._startTime = helpers.now() - (this._currentTime + this._delay) * timeScale;
+    this._startTime = helpers.now() - this._currentTime * timeScale;
     return this;
   }
 
@@ -343,10 +403,12 @@ class Timer extends clock.Clock {
   /** @return {this} */
   resume() {
     if (!this.paused) return this;
+    // Recompose the tween siblings of a cancelled timer before it plays again.
+    reviveTimer(this);
     this.paused = false;
-    // We can safely imediatly render a timer that has no duration and no children
-    if (this.duration <= consts.minValue && !this._hasChildren) {
-      render.tick(this, consts.minValue, 0, 0, consts.tickModes.FORCE);
+    // We can safely immediately render a timer that has no duration and no children
+    if (this._duration <= consts.minValue && this._delay <= 0 && !this._hasChildren) {
+      render.tick(this, consts.minValue - this._delay, 0, 0, consts.tickModes.FORCE);
     } else {
       if (!this._running) {
         helpers.addChild(engine.engine, this, sortByPriority);
@@ -356,6 +418,8 @@ class Timer extends clock.Clock {
       this.resetTime();
       // Forces the timer to advance by at least one frame when the next tick occurs
       this._startTime -= 12;
+      // Record the engine time of this start, so the engine holds the timer on a frame with an earlier timestamp.
+      engine.engine._lastStartTime = this._startTime + this._currentTime / (this._speed * engine.engine._speed);
       engine.engine.wake();
     }
     return this;
@@ -373,22 +437,16 @@ class Timer extends clock.Clock {
    * @return {this}
    */
   seek(time, muteCallbacks = 0, internalRender = 0) {
-    // Recompose the tween siblings in case the timer has been cancelled
-    reviveTimer(this);
-    // If you seek a completed animation, otherwise the next play will starts at 0
-    this.completed = false;
-    const isPaused = this.paused;
-    this.paused = true;
-    // timer, time, muteCallbacks, internalRender, tickMode
-    render.tick(this, time + this._delay, ~~muteCallbacks, ~~internalRender, consts.tickModes.AUTO);
-    return isPaused ? this : this.resume();
+    return seekTimer(this, helpers.toMs(time), muteCallbacks, internalRender);
   }
 
   /** @return {this} */
   alternate() {
     const reversed = this._reversed;
     const count = this.iterationCount;
-    const duration = this.iterationDuration;
+    const duration = this._iterationDuration;
+    const timeScale = 1 / (this._speed * engine.engine._speed);
+    const lastRenderTime = this._startTime + this._currentTime * timeScale;
     // Calculate the maximum iterations possible given the iteration duration
     const iterations = count === Infinity ? helpers.floor(consts.maxValue / duration) : count;
     this._reversed = +(this._alternate && !(iterations % 2) ? reversed : !reversed);
@@ -396,9 +454,12 @@ class Timer extends clock.Clock {
       // Handle infinite loops to loop on themself
       this.iterationProgress = this._reversed ? 1 - this.iterationProgress : this.iterationProgress;
     } else {
-      this.seek((duration * iterations) - this._currentTime);
+      // Move to the mirrored iteration first, so the seek to the mirrored time does not read as a loop.
+      this._currentIteration = count - 1 - this._currentIteration;
+      seekTimer(this, this._duration - helpers.min(this._currentTime, this._duration), 0, 0);
     }
-    this.resetTime();
+    // Start the mirrored time at the time of the last render, so a turn between two frames loses no time.
+    this._startTime = lastRenderTime - this._currentTime * timeScale;
     return this;
   }
 
@@ -418,10 +479,12 @@ class Timer extends clock.Clock {
 
   /** @return {this} */
   cancel() {
+    // Skip the removal when already cancelled, the tweens already left their lookups.
+    if (this._cancelled) return this.pause();
     if (this._hasChildren) {
       helpers.forEachChildren(this, (/** @type {Renderable} */child) => child.cancel(), true);
     } else {
-      helpers.forEachChildren(this, composition.removeTweenSliblings);
+      helpers.forEachChildren(this, composition.removeTweenSiblings);
     }
     this._cancelled = 1;
     // Pausing the timer removes it from the engine
@@ -433,63 +496,36 @@ class Timer extends clock.Clock {
    * @return {this}
    */
   stretch(newDuration) {
-    const currentDuration = this.duration;
-    const normlizedDuration = helpers.normalizeTime(newDuration);
-    if (currentDuration === normlizedDuration) return this;
-    const timeScale = newDuration / currentDuration;
-    const isSetter = newDuration <= consts.minValue;
-    this.duration = isSetter ? consts.minValue : normlizedDuration;
-    this.iterationDuration = isSetter ? consts.minValue : helpers.normalizeTime(this.iterationDuration * timeScale);
-    this._offset *= timeScale;
-    this._delay *= timeScale;
-    this._loopDelay *= timeScale;
+    // Update the timeline of a child that stretches alone, a stretched timeline updates itself after its children.
+    if (!helpers.isUnd(stretchTimer(this, helpers.normalizeTime(helpers.toMs(newDuration)))) && this.parent) /** @type {Timeline} */(this.parent).updateDurationAndTakeovers();
     return this;
   }
 
  /**
    * Cancels the timer by seeking it back to 0 and reverting the attached scroller if necessary
+   * @param {Boolean} [render] Pass false to skip the seek to 0 and leave the clock where it is
    * @return {this}
    */
-  revert() {
-    render.tick(this, 0, 1, 0, consts.tickModes.AUTO);
+  revert(render$1 = true) {
+    if (render$1) render.tick(this, 0 - this._delay, 1, 0, consts.tickModes.AUTO);
     const ap = /** @type {ScrollObserver} */(this._autoplay);
-    if (ap && ap.linked && ap.linked === this) ap.revert();
+    if (ap && ap.linked === this) ap.revert();
     return this.cancel();
   }
 
  /**
-   * Imediatly completes the timer, cancels it and triggers the onComplete callback
+   * Immediately completes the timer, cancels it and triggers the onComplete callback
    * @param  {Boolean|Number} [muteCallbacks]
    * @return {this}
    */
   complete(muteCallbacks = 0) {
-    return this.seek(this.duration, muteCallbacks).cancel();
+    return seekTimer(this, this._duration, muteCallbacks, 0).cancel();
   }
 
-  /**
-   * @typedef {this & {then: null}} ResolvedTimer
-   */
-
-  /**
-   * @param  {Callback<ResolvedTimer>} [callback]
-   * @return Promise<this>
-   */
-  then(callback = consts.noop) {
-    const then = this.then;
-    const onResolve = () => {
-      // this.then = null prevents infinite recursion if returned by an async function
-      // https://github.com/juliangarnierorg/anime-beta/issues/26
-      this.then = null;
-      callback(/** @type {ResolvedTimer} */(this));
-      this.then = then;
-      this._resolve = consts.noop;
-    };
-    return new Promise(r => {
-      this._resolve = () => r(onResolve());
-      // Make sure to resolve imediatly if the timer has already completed
-      if (this.completed) this._resolve();
-      return this;
-    });
+  // Define then as a getter so getCompletionThen can hide it during resolution without a field on each Timer.
+  /** @return {<T = Omit<this, 'then'>>(callback?: (this: void, self: Omit<this, 'then'>) => T) => Promise<Awaited<T>>} */
+  get then() {
+    return /** @type {any} */(helpers.getCompletionThen(this));
   }
 
 }
@@ -502,3 +538,5 @@ const createTimer = parameters => new Timer(parameters, null, 0).init();
 
 exports.Timer = Timer;
 exports.createTimer = createTimer;
+exports.resetTimerProperties = resetTimerProperties;
+exports.stretchTimer = stretchTimer;

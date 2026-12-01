@@ -1,4 +1,4 @@
-import { createLayout, utils, stagger, spring, createTimer, createAnimatable } from '../../../dist/modules/index.js';
+import { createLayout, utils, stagger, spring, createTimer, createAnimatable } from 'animejs';
 
 // Elements data to populate the table
 
@@ -169,6 +169,7 @@ const cards = utils.$('#scene-content .element');
 
 // Create the cards layout and register the font-size as an extra property for animation
 const elementsLayout = createLayout($sceneContent, {
+  id: 'Periodic table layout',
   properties: ['font-size'],
   duration: 2000,
   ease: 'inOutExpo',
@@ -179,6 +180,7 @@ const sceneAnimatable = createAnimatable('#scene', { rotateX: 200, rotateY: 200 
 const pointer = { x: 0, y: 0, rotateX: 15, rotateY: 20, rx: 0, ry: 0 };
 
 createTimer({
+  id: 'Periodic table scene tilt',
   onUpdate: () => {
     pointer.rx = utils.lerp(pointer.rx, pointer.rotateX, .01);
     pointer.ry = utils.lerp(pointer.ry, pointer.rotateY, .01);
@@ -258,7 +260,7 @@ const transformLayout = {
     // The table view use CSS grid and has no special tranforms except for a selected element
     pointer.rotateX = 15;
     pointer.rotateY = 20;
-    utils.set(cards, { x: () => utils.random(-500, 500), y: () => utils.random(-500, 500), z: () => utils.random(-500, 500)})
+    utils.set(cards, { id: 'Periodic table cards scatter', x: () => utils.random(-500, 500), y: () => utils.random(-500, 500), z: () => utils.random(-500, 500)})
   },
 };
 
@@ -282,6 +284,7 @@ document.addEventListener('click', event => {
       $sceneContent.dataset.layout = layoutType;
       transformLayout[layoutType]();
     }, {
+      id: 'Periodic table view switch',
       delay: stagger([0, 750], { from: 'random' })
     });
     return;
@@ -293,6 +296,7 @@ document.addEventListener('click', event => {
     if (shouldExpand) $card.classList.add('is-expanded');
     transformLayout[$sceneContent.dataset.layout]();
   },{
+    id: 'Periodic table card expand',
     ease: spring({ bounce: .2, duration: 350 }),
   });
 });
@@ -305,6 +309,7 @@ document.addEventListener('keydown', event => {
     cards.forEach($el => $el.classList.remove('is-expanded'));
     transformLayout[$sceneContent.dataset.layout]();
   },{
+    id: 'Periodic table card collapse',
     ease: spring({ bounce: .3, duration: 350 }),
   });
 });
@@ -312,7 +317,8 @@ document.addEventListener('keydown', event => {
 // Intro animation
 
 transformLayout.random();
-utils.set(cards, { opacity: 0 });
+utils.set(cards, { id: 'Periodic table cards hide', opacity: 0 });
 elementsLayout.update(() => transformLayout.table(), {
+  id: 'Periodic table intro',
   delay: stagger([0, 750], { from: 'random' })
 });

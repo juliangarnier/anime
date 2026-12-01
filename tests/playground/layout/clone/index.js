@@ -1,4 +1,4 @@
-import { createLayout, utils } from '../../../../dist/modules/index.js';
+import { createLayout, utils } from 'animejs';
 
 const layout = createLayout('.container', {
   properties: ['color'],

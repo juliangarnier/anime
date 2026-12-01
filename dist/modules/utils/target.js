@@ -1,17 +1,18 @@
 /**
  * Anime.js - utils - ESM
- * @version v4.5.0
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
 import { globals } from '../core/globals.js';
-import { valueTypes, minValue, compositionTypes } from '../core/consts.js';
-import { isUnd, round } from '../core/helpers.js';
+import { replaceLookupsSymbol, valueTypes, compositionTypes } from '../core/consts.js';
+import { isUnd, isStr, isCol, round } from '../core/helpers.js';
+import { convertColorStringValuesToRgbaArray } from '../core/colors.js';
 import { registerTargets, parseTargets } from '../core/targets.js';
 import { sanitizePropertyName } from '../core/styles.js';
 export { cleanInlineStyles } from '../core/styles.js';
-import { getTweenType, getOriginalAnimatableValue, decomposeRawValue, decomposedOriginalValue, setValue } from '../core/values.js';
+import { getTweenType, getOriginalAnimatableValue, decomposeRawValue, setValue } from '../core/values.js';
 import { convertValueUnit } from '../core/units.js';
 import { removeWAAPIAnimation } from '../waapi/composition.js';
 import { removeTargetsFromRenderable } from '../animation/composition.js';
@@ -25,6 +26,7 @@ import { JSAnimation } from '../animation/animation.js';
  *   DOMTargetsParam,
  *   TargetsParam,
  *   DOMTarget,
+ *   Target,
  *   AnimationParams,
  *   TargetsArray,
  * } from '../types/index.js'
@@ -64,22 +66,33 @@ import { JSAnimation } from '../animation/animation.js';
  * @param  {String|Boolean} [unit]
  */
 function get(targetSelector, propName, unit) {
-  const targets = registerTargets(targetSelector);
-  if (!targets.length) return;
-  const [ target ] = targets;
+  // Skip registerTargets for an already registered target so repeated reads like editor live values
+  // stay allocation free.
+  /** @type {Target|null} */
+  let target = targetSelector && /** @type {Target} */(targetSelector)[replaceLookupsSymbol] ? /** @type {Target} */(targetSelector) : null;
+  if (!target) {
+    const targets = registerTargets(targetSelector);
+    if (!targets.length) return;
+    target = targets[0];
+  }
   const tweenType = getTweenType(target, propName);
   const normalizePropName = sanitizePropertyName(propName, target, tweenType);
   let originalValue = getOriginalAnimatableValue(target, normalizePropName);
   if (isUnd(unit)) {
+    // Return a color in the rgba form that animate writes, the browser computes some colors in oklab or color().
+    if (isStr(originalValue) && isCol(originalValue)) {
+      const [r, g, b, a] = convertColorStringValuesToRgbaArray(originalValue);
+      return `rgba(${r},${g},${b},${a})`;
+    }
     return originalValue;
   } else {
-    decomposeRawValue(originalValue, decomposedOriginalValue);
-    if (decomposedOriginalValue.t === valueTypes.NUMBER || decomposedOriginalValue.t === valueTypes.UNIT) {
+    const { t, n, u } = decomposeRawValue(originalValue);
+    if (t === valueTypes.NUMBER || t === valueTypes.UNIT) {
       if (unit === false) {
-        return decomposedOriginalValue.n;
+        return n;
       } else {
-        const convertedValue = convertValueUnit(/** @type {DOMTarget} */(target), decomposedOriginalValue, /** @type {String} */(unit), false);
-        return `${round(convertedValue.n, globals.precision)}${convertedValue.u}`;
+        const convertedValue = convertValueUnit(/** @type {DOMTarget} */(target), n, u, /** @type {String} */(unit), t, false);
+        return `${round(convertedValue, globals.precision)}${unit}`;
       }
     }
   }
@@ -95,7 +108,7 @@ const set = (targets, parameters) => {
   if (globals.editor && globals.editor.addSet) {
     return globals.editor.addSet(targets, parameters);
   }
-  parameters.duration = minValue;
+  parameters.duration = 0;
   // Do not overrides currently active tweens by default
   parameters.composition = setValue(parameters.composition, compositionTypes.none);
   // Skip init() and force rendering by playing the animation

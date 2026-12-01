@@ -2,7 +2,7 @@ import {
   animate,
   createTimer,
   utils,
-} from '../../../dist/modules/index.js';
+} from 'animejs';
 
 const [ $input ] = utils.$('.input');
 const [ $damped ] = utils.$('.damped');

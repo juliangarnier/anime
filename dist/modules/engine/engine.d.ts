@@ -5,11 +5,18 @@ declare class Engine extends Clock {
     /** @type {DefaultsParams} */
     defaults: DefaultsParams;
     paused: boolean;
-    /** @type {Number|NodeJS.Immediate} */
-    reqId: number | NodeJS.Immediate;
-    update(): void;
+    /** @type {Number|NodeJS.Timeout} */
+    reqId: number | NodeJS.Timeout;
+    /** @type {Number} */
+    _lastTime: number;
+    /** @type {Number} */
+    _lastStartTime: number;
+    /** @type {Boolean} */
+    _ticking: boolean;
+    /** @param {Number} [time] A timestamp of the performance.now() clock, like the one of requestAnimationFrame */
+    update(time?: number): void;
     wake(): this;
-    pause(): Engine;
+    pause(): this;
     resume(): this;
     set timeUnit(unit: "ms" | "s");
     get timeUnit(): "ms" | "s";

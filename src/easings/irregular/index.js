@@ -1,11 +1,20 @@
 import {
-  clamp,
-} from "../../core/helpers.js";
+  isNum,
+  max,
+  pow,
+} from '../../core/helpers.js';
 
 import {
-  linear,
-} from "../linear/index.js";
+  createSeededRandom,
+} from '../../utils/random.js';
 
+import {
+  linearFactory,
+} from '../linear/factory.js';
+
+import {
+  makeTweakable,
+} from '../../core/globals.js';
 
 /**
  * @import {
@@ -17,20 +26,20 @@ import {
  * Generate random steps
  * @param  {Number} [length] - The number of steps
  * @param  {Number} [randomness] - How strong the randomness is
+ * @param  {Number|false} [seed] - A number repeats the same steps at each call, false or omitted draws new ones
  * @return {EasingFunction}
  */
-export const irregular = (length = 10, randomness = 1) => {
+const irregularFactory = (length = 10, randomness = 1, seed) => {
+  // Keep one step below a length of 2 so the ease still reaches 1.
+  const total = max(length - 1, 1);
+  const draw = isNum(seed) ? createSeededRandom(seed, 0, 1, 9) : Math.random;
   const values = [0];
-  const total = length - 1;
-  for (let i = 1; i < total; i++) {
-    const previousValue = values[i - 1];
-    const spacing = i / total;
-    const segmentEnd = (i + 1) / total;
-    const randomVariation = spacing + (segmentEnd - spacing) * Math.random();
-    // Mix the even spacing and random variation based on the randomness parameter
-    const randomValue = spacing * (1 - randomness) + randomVariation * randomness;
-    values.push(clamp(randomValue, previousValue, 1));
-  }
-  values.push(1);
-  return linear(...values);
+  // Give each step a random speed, so the progress stalls and surges around a constant pace and never holds still or reaches 1 early.
+  // Raise each draw to randomness, so a higher randomness makes more slow steps and 0 gives every step the same speed.
+  for (let i = 0; i < total; i++) values.push(values[i] + pow(draw(), randomness));
+  const sum = values[total];
+  return linearFactory(...values.map(value => value / sum));
 }
+
+/** Creates an easing that moves in random steps. */
+export const irregular = /** @type {typeof irregularFactory} */(makeTweakable('Ease', 'irregular', irregularFactory));

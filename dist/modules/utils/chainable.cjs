@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - CJS
- * @version v4.5.0
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -8,13 +8,12 @@
 'use strict';
 
 var consts = require('../core/consts.cjs');
+var helpers = require('../core/helpers.cjs');
 var number = require('./number.cjs');
 
 // Chain-able utilities
 
 const numberUtils = number; // Needed to keep the import when bundling
-
-const chainables = {};
 
 /**
  * @callback UtilityFunction
@@ -49,15 +48,10 @@ const chain = fn => {
 
 /**
  * @param {UtilityFunction} fn
- * @param {String} name
  * @param {Number} [right]
  * @return {function(...(Number|String)): UtilityFunction}
  */
-const makeChainable = (name, fn, right = 0) => {
-  const chained = (...args) => (args.length < fn.length ? chain(curry(fn, right)) : fn)(...args);
-  if (!chainables[name]) chainables[name] = chained;
-  return chained;
-};
+const makeChainable = (fn, right = 0) => (...args) => (args.length < fn.length ? chain(curry(fn, right)) : fn)(...args);
 
 /**
  * @typedef {Object} ChainablesMap
@@ -92,7 +86,7 @@ const makeChainable = (name, fn, right = 0) => {
  * @param {Number} decimalLength - Number of decimal places
  * @return {ChainableUtil}
  */
-const roundPad = /** @type {typeof numberUtils.roundPad & ChainedRoundPad} */(makeChainable('roundPad', numberUtils.roundPad));
+const roundPad = /** @type {typeof numberUtils.roundPad & ChainedRoundPad} */(makeChainable(numberUtils.roundPad));
 
 /**
  * @callback ChainedPadStart
@@ -100,7 +94,7 @@ const roundPad = /** @type {typeof numberUtils.roundPad & ChainedRoundPad} */(ma
  * @param {String} padString - String to pad with
  * @return {ChainableUtil}
  */
-const padStart = /** @type {typeof numberUtils.padStart & ChainedPadStart} */(makeChainable('padStart', numberUtils.padStart));
+const padStart = /** @type {typeof numberUtils.padStart & ChainedPadStart} */(makeChainable(numberUtils.padStart));
 
 /**
  * @callback ChainedPadEnd
@@ -108,7 +102,7 @@ const padStart = /** @type {typeof numberUtils.padStart & ChainedPadStart} */(ma
  * @param {String} padString - String to pad with
  * @return {ChainableUtil}
  */
-const padEnd = /** @type {typeof numberUtils.padEnd & ChainedPadEnd} */(makeChainable('padEnd', numberUtils.padEnd));
+const padEnd = /** @type {typeof numberUtils.padEnd & ChainedPadEnd} */(makeChainable(numberUtils.padEnd));
 
 /**
  * @callback ChainedWrap
@@ -116,7 +110,7 @@ const padEnd = /** @type {typeof numberUtils.padEnd & ChainedPadEnd} */(makeChai
  * @param {Number} max - Maximum boundary
  * @return {ChainableUtil}
  */
-const wrap = /** @type {typeof numberUtils.wrap & ChainedWrap} */(makeChainable('wrap', numberUtils.wrap));
+const wrap = /** @type {typeof numberUtils.wrap & ChainedWrap} */(makeChainable(numberUtils.wrap));
 
 /**
  * @callback ChainedMapRange
@@ -126,26 +120,26 @@ const wrap = /** @type {typeof numberUtils.wrap & ChainedWrap} */(makeChainable(
  * @param {Number} outHigh - Output range maximum
  * @return {ChainableUtil}
  */
-const mapRange = /** @type {typeof numberUtils.mapRange & ChainedMapRange} */(makeChainable('mapRange', numberUtils.mapRange));
+const mapRange = /** @type {typeof numberUtils.mapRange & ChainedMapRange} */(makeChainable(numberUtils.mapRange));
 
 /**
  * @callback ChainedDegToRad
  * @return {ChainableUtil}
  */
-const degToRad = /** @type {typeof numberUtils.degToRad & ChainedDegToRad} */(makeChainable('degToRad', numberUtils.degToRad));
+const degToRad = /** @type {typeof numberUtils.degToRad & ChainedDegToRad} */(makeChainable(numberUtils.degToRad));
 
 /**
  * @callback ChainedRadToDeg
  * @return {ChainableUtil}
  */
-const radToDeg = /** @type {typeof numberUtils.radToDeg & ChainedRadToDeg} */(makeChainable('radToDeg', numberUtils.radToDeg));
+const radToDeg = /** @type {typeof numberUtils.radToDeg & ChainedRadToDeg} */(makeChainable(numberUtils.radToDeg));
 
 /**
  * @callback ChainedSnap
  * @param {Number|Array<Number>} increment - Step size or array of snap points
  * @return {ChainableUtil}
  */
-const snap = /** @type {typeof numberUtils.snap & ChainedSnap} */(makeChainable('snap', numberUtils.snap));
+const snap = /** @type {typeof numberUtils.snap & ChainedSnap} */(makeChainable(numberUtils.snap));
 
 /**
  * @callback ChainedClamp
@@ -153,14 +147,14 @@ const snap = /** @type {typeof numberUtils.snap & ChainedSnap} */(makeChainable(
  * @param {Number} max - Maximum boundary
  * @return {ChainableUtil}
  */
-const clamp = /** @type {typeof numberUtils.clamp & ChainedClamp} */(makeChainable('clamp', numberUtils.clamp));
+const clamp = /** @type {typeof numberUtils.clamp & ChainedClamp} */(makeChainable(numberUtils.clamp));
 
 /**
  * @callback ChainedRound
  * @param {Number} decimalLength - Number of decimal places
  * @return {ChainableUtil}
  */
-const round = /** @type {typeof numberUtils.round & ChainedRound} */(makeChainable('round', numberUtils.round));
+const round = /** @type {typeof numberUtils.round & ChainedRound} */(makeChainable(numberUtils.round));
 
 /**
  * @callback ChainedLerp
@@ -168,16 +162,19 @@ const round = /** @type {typeof numberUtils.round & ChainedRound} */(makeChainab
  * @param {Number} end - Ending value
  * @return {ChainableUtil}
  */
-const lerp = /** @type {typeof numberUtils.lerp & ChainedLerp} */(makeChainable('lerp', numberUtils.lerp, 1));
+const lerp = /** @type {typeof numberUtils.lerp & ChainedLerp} */(makeChainable(numberUtils.lerp, 1));
 
 /**
  * @callback ChainedDamp
  * @param {Number} start - Starting value
  * @param {Number} end - Target value
- * @param {Number} deltaTime - Delta time in ms
+ * @param {Number} deltaTime - Delta time in the time unit of engine.timeUnit
  * @return {ChainableUtil}
  */
-const damp = /** @type {typeof numberUtils.damp & ChainedDamp} */(makeChainable('damp', numberUtils.damp, 1));
+const damp = /** @type {typeof numberUtils.damp & ChainedDamp} */(makeChainable((/** @type {Number} */start, /** @type {Number} */end, /** @type {Number} */deltaTime, /** @type {Number} */factor) => numberUtils.damp(start, end, helpers.toMs(deltaTime), factor), 1));
+
+// List the chainables in a literal after the exports, a write per export kept them in every bundle that imports animejs.
+const chainables = { roundPad, padStart, padEnd, wrap, mapRange, degToRad, radToDeg, snap, clamp, round, lerp, damp };
 
 exports.clamp = clamp;
 exports.damp = damp;

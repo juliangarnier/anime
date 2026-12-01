@@ -1,4 +1,4 @@
-import { createTimeline, stagger, utils, engine, animate } from '../../../../dist/modules/index.js';
+import { createTimeline, stagger, utils, engine, animate } from 'animejs';
 
 // import { createTimeline, stagger, utils, engine, animate } from '../../assets/js/anime.esm.js';
 // import { inspect } from '../../../lib/gui/index.js';

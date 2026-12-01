@@ -1,16 +1,15 @@
-import { createTimeline, scrambleText, stagger } from '../../../dist/modules/index.js';
-import { showGUI } from '../../../../../animatorkit/editor/gui/index.js';
+import { createTimeline, scrambleText, stagger } from 'animejs';
 
-showGUI();
-
-const tl = createTimeline();
+const tl = createTimeline({ id: 'Scramble slides timeline' });
 
 tl.add('.slide:nth-child(1)', {
+  id: 'Scramble slides first slide reveal',
   opacity: {to: 1, duration: 250, ease: 'linear' },
   scale: [{from: .75, to: 1, duration: 1500, ease: 'inOut(3.5)'}],
   ease: 'inOut(3)',
 });
 tl.add('.slide:nth-child(1) p.center', {
+  id: 'Scramble slides title scramble in',
   scale: { from: 3 },
   color: { from: 'var(--yellow-1)', to: 'var(--orange-1)' },
   innerHTML: scrambleText({
@@ -22,9 +21,11 @@ tl.add('.slide:nth-child(1) p.center', {
   }),
 }, '<<');
 tl.add('body', {
+  id: 'Scramble slides background red',
   background: 'var(--red-5)',
 }, '<<+=50');
 tl.add('.slide:nth-child(1) p:not(.center)', {
+  id: 'Scramble slides side words scramble in',
   scale: { from: .75 },
   color: { to: 'var(--red-1)' },
   innerHTML: scrambleText({
@@ -37,6 +38,7 @@ tl.add('.slide:nth-child(1) p:not(.center)', {
   }),
 }, stagger([250, 750], { grid: true, from: 'center', ease: 'out(3)', start: '<<' }));
 tl.add('.slide:nth-child(1) p:not(.center)', {
+  id: 'Scramble slides side words scramble out',
   innerHTML: scrambleText({
     text: '',
     override: false,
@@ -48,9 +50,11 @@ tl.add('.slide:nth-child(1) p:not(.center)', {
   })
 }, '<+=150');
 tl.add('body', {
+  id: 'Scramble slides background black',
   background: 'var(--black-1)',
 }, '<-=600');
 tl.add('.slide:nth-child(1) p.center', {
+  id: 'Scramble slides title text',
   scale: 1.5,
   color: { to: 'var(--lime-1)' },
   ease: 'inOutExpo',
@@ -65,6 +69,7 @@ tl.add('.slide:nth-child(1) p.center', {
   }),
 }, '<<');
 tl.add('.slide:nth-child(1) p.center', {
+  id: 'Scramble slides title tagline',
   scale: 1,
   color: 'var(--white-1)',
   ease: 'inOutExpo',
@@ -79,6 +84,7 @@ tl.add('.slide:nth-child(1) p.center', {
   }),
 }, '<+=250');
 tl.add('.slide:nth-child(1) p.center', {
+  id: 'Scramble slides title scramble out',
   innerHTML: scrambleText({
     text: '',
     override: false,
@@ -89,9 +95,11 @@ tl.add('.slide:nth-child(1) p.center', {
   }),
 }, '<+=500');
 tl.set('.slide:nth-child(2)', {
+  id: 'Scramble slides second slide show',
   opacity: 1,
 }, '<<');
 tl.add('.slide:nth-child(2) p', {
+  id: 'Scramble slides grid scramble in',
   innerHTML: scrambleText({
     override: ' ',
     from: 'center',
@@ -102,9 +110,11 @@ tl.add('.slide:nth-child(2) p', {
   }),
 }, stagger([0, 1000], { grid: true, from: 'center', ease: 'out(3)', start: '<<+=250', reversed: true }));
 tl.add('.slide:nth-child(2) p', {
+  id: 'Scramble slides grid scale',
   scale: [.8, 1],
 }, stagger([0, 150], { grid: true, from: 'center', ease: 'out(3)', start: '<<', reversed: true }));
 tl.add('.slide:nth-child(2) p', {
+  id: 'Scramble slides grid scramble out',
   innerHTML: scrambleText({
     text: '&nbsp;',
     override: false,
@@ -115,9 +125,11 @@ tl.add('.slide:nth-child(2) p', {
   })
 }, stagger([0, 750], { grid: true, from: 'center', ease: 'out(3)', start: '<+=500' }));
 tl.set('.slide:nth-child(3)', {
+  id: 'Scramble slides third slide show',
   opacity: 1,
 }, '<<');
 tl.add('.slide:nth-child(3) p', {
+  id: 'Scramble slides version scramble in',
   color: 'var(--white-1)',
   scale: 1.5,
   ease: 'inOutExpo',
@@ -130,6 +142,7 @@ tl.add('.slide:nth-child(3) p', {
   }),
 }, '-=250')
 tl.add('.slide:nth-child(3) p', {
+  id: 'Scramble slides version text',
   color: { to: 'var(--orange-1)', duration: 750 },
   ease: 'inOutExpo',
   duration: 1250,
@@ -143,6 +156,7 @@ tl.add('.slide:nth-child(3) p', {
   }),
 }, '<+=750')
 tl.add('.slide:nth-child(3) p', {
+  id: 'Scramble slides version scramble out',
   color: 'var(--yellow-1)',
   scale: 2,
   ease: 'inOutExpo',
@@ -158,6 +172,7 @@ tl.add('.slide:nth-child(3) p', {
   }),
 }, '<+=1000')
 tl.add('body', {
+  id: 'Scramble slides background orange',
   background: 'var(--orange-5)',
   duration: 750,
 }, '<<');

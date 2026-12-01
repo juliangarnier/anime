@@ -2,7 +2,7 @@ import {
   utils,
   onScroll,
   animate,
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 const $logs = utils.$('.log');
 

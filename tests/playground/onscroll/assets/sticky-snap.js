@@ -2,7 +2,7 @@ import {
   utils,
   onScroll,
   createTimeline,
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 const tl = createTimeline({
   defaults: {

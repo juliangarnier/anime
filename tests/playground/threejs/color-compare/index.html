@@ -37,13 +37,6 @@
       border-color: #888;
     }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.184.0/build/three.module.js"
-      }
-    }
-  </script>
 </head>
 <body>
   <div class="label">
@@ -63,8 +56,8 @@
       SRGBColorSpace, LinearSRGBColorSpace,
     } from 'three';
 
-    import { utils } from '../../../../dist/modules/index.js';
-    import '../../../../dist/modules/adapters/three/index.js';
+    import { utils } from 'animejs';
+    import 'animejs/adapters/three';
 
     const swatches = [
       '#ff3b30', '#ff8800', '#ffcc00', '#34c759',

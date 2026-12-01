@@ -3,7 +3,7 @@ import {
   stagger,
   utils,
   engine,
-} from '../../../dist/modules/index.js';
+} from 'animejs';
 
 const [$animPlay] = utils.$('#animation-play');
 const [$animPause] = utils.$('#animation-pause');

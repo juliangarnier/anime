@@ -1,4 +1,4 @@
-import { createLayout, utils, createScope, stagger, spring } from '../../../dist/modules/index.js';
+import { createLayout, utils, createScope, stagger, spring } from 'animejs';
 
 const duration = 1000;
 

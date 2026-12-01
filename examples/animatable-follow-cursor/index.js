@@ -2,7 +2,7 @@ import {
   createAnimatable,
   utils,
   stagger,
-} from '../../dist/modules/index.js';
+} from 'animejs';
 
 // Setup
 

@@ -193,5 +193,13 @@ suite('Draggables', () => {
     });
   });
 
+  test('Throws a TypeError on assignment to the velocity of a draggable', () => {
+    const draggable = createDraggable('#target-id');
+    // @ts-expect-error - velocity is read only
+    expect(() => { draggable.velocity = 5; }).to.throw(TypeError);
+    expect(draggable.velocity).to.equal(0);
+    draggable.revert();
+  });
+
 });
 

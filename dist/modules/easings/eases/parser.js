@@ -1,13 +1,14 @@
 /**
  * Anime.js - easings - ESM
- * @version v4.5.0
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
-import { emptyString, minValue } from '../../core/consts.js';
-import { pow, sin, sqrt, cos, isStr, stringStartsWith, isFnc, clamp, asin, PI } from '../../core/helpers.js';
+import { minValue } from '../../core/consts.js';
+import { isFnc, isStr, pow, sin, sqrt, cos, clamp, asin, PI } from '../../core/helpers.js';
 import { none } from '../none.js';
+import { makeTweakable } from '../../core/globals.js';
 
 /**
  * @import {
@@ -20,9 +21,14 @@ import { none } from '../none.js';
  * } from '../../types/index.js'
 */
 
+/**
+ * @param  {Number} p
+ * @return {EasingFunction}
+ */
+const easeInPower = p => t => pow(t, p);
 
-/** @type {PowerEasing} */
-const easeInPower = (p = 1.68) => t => pow(t, +p);
+/** @type {EasingFunction} */
+const easeInExpo = t => (pow(2, 10 * t) - 1) / 1023;
 
 /**
  * @callback EaseType
@@ -32,10 +38,34 @@ const easeInPower = (p = 1.68) => t => pow(t, +p);
 
 /** @type {Record<String, EaseType>} */
 const easeTypes = {
-  in: easeIn => t => easeIn(t),
+  in: easeIn => easeIn,
   out: easeIn => t => 1 - easeIn(1 - t),
   inOut: easeIn => t => t < .5 ? easeIn(t * 2) / 2 : 1 - easeIn(t * -2 + 2) / 2,
   outIn: easeIn => t => t < .5 ? (1 - easeIn(1 - t * 2)) / 2 : (easeIn(t * 2 - 1) + 1) / 2,
+};
+
+// Keep the power eases on their own ease types, so their easeIn call sees one kind of ease and stays inlined.
+// Call easeIn from one place in each type, V8 leaves one of two calls out of line and that call allocates its numbers.
+/** @type {Record<String, EaseType>} */
+const powerEaseTypes = {
+  in: easeIn => easeIn,
+  out: easeIn => t => 1 - easeIn(1 - t),
+  inOut: easeIn => t => {
+    const eased = easeIn(t < .5 ? t * 2 : t * -2 + 2);
+    return t < .5 ? eased / 2 : 1 - eased / 2;
+  },
+  outIn: easeIn => t => {
+    const eased = easeIn(t < .5 ? 1 - t * 2 : t * 2 - 1);
+    return t < .5 ? (1 - eased) / 2 : (eased + 1) / 2;
+  },
+};
+
+/** @type {Record<String, Number>} */
+const powers = {
+  Quad: 2,
+  Cubic: 3,
+  Quart: 4,
+  Quint: 5,
 };
 
 /**
@@ -48,21 +78,15 @@ const doublePI = PI * 2;
 
 /** @type {Record<String, EasingFunctionWithParams|EasingFunction>} */
 const easeInFunctions = {
-  [emptyString]: easeInPower,
-  Quad: easeInPower(2),
-  Cubic: easeInPower(3),
-  Quart: easeInPower(4),
-  Quint: easeInPower(5),
   /** @type {EasingFunction} */
   Sine: t => 1 - cos(t * halfPI),
   /** @type {EasingFunction} */
   Circ: t => 1 - sqrt(1 - t * t),
-  /** @type {EasingFunction} */
-  Expo: t => t ? pow(2, 10 * t - 10) : 0,
+  Expo: easeInExpo,
   /** @type {EasingFunction} */
   Bounce: t => {
     let pow2, b = 4;
-    while (t < ((pow2 = pow(2, --b)) - 1) / 11);
+    while (t < ((pow2 = pow(2, --b)) - 1) / 11 && b);
     return 1 / pow(4, 3 - b) - 7.5625 * pow((pow2 * 3 - 2) / 22 - t, 2);
   },
   /** @type {BackEasing} */
@@ -73,7 +97,7 @@ const easeInFunctions = {
     const p = clamp(+period, minValue, 2);
     const s = (p / doublePI) * asin(1 / a);
     const e = doublePI / p;
-    return t => t === 0 || t === 1 ? t : -a * pow(2, -10 * (1 - t)) * sin(((1 - t) - s) * e);
+    return t => -a * easeInExpo(t) * sin(((1 - t) - s) * e);
   }
 };
 
@@ -127,15 +151,28 @@ const easeInFunctions = {
  * @property {ElasticEasing} outInElastic
  */
 
+/**
+ * The built in easing functions, used by name like eases.outQuad or called like eases.out(2). The
+ * standalone easings spring, cubicBezier, steps, irregular and linear are imported individually.
+ * @type {EasesFunctions}
+ */
 const eases = (/*#__PURE__ */ (() => {
+  /** @type {Record<String, Function>} */
   const list = { linear: none, none: none };
   for (let type in easeTypes) {
+    const powerEaseType = powerEaseTypes[type];
+    // Wrap the factory eases for the editor, the wrapper runs at the call so the curve stays raw.
+    // Use the plain eases directly so they stay raw.
+    list[type] = makeTweakable('Ease', type, (p = 1.68) => powerEaseType(easeInPower(+p)));
+    for (let name in powers) {
+      list[type + name] = powerEaseType(easeInPower(powers[name]));
+    }
     for (let name in easeInFunctions) {
       const easeIn = easeInFunctions[name];
       const easeType = easeTypes[type];
       list[type + name] = /** @type {EasingFunctionWithParams|EasingFunction} */(
-        name === emptyString || name === 'Back' || name === 'Elastic' ?
-        (a, b) => easeType(/** @type {EasingFunctionWithParams} */(easeIn)(a, b)) :
+        name === 'Back' || name === 'Elastic' ?
+        makeTweakable('Ease', type + name, (a, b) => easeType(/** @type {EasingFunctionWithParams} */(easeIn)(a, b))) :
         easeType(/** @type {EasingFunction} */(easeIn))
       );
     }
@@ -144,7 +181,7 @@ const eases = (/*#__PURE__ */ (() => {
 })());
 
 /** @type {Record<String, EasingFunction>} */
-const easesLookups = { linear: none, none: none };
+const easesLookups = Object.create(null);
 
 /**
  * @param  {String} string
@@ -152,34 +189,19 @@ const easesLookups = { linear: none, none: none };
  */
 const parseEaseString = (string) => {
   if (easesLookups[string]) return easesLookups[string];
-  if (string.indexOf('(') <= -1) {
-    const hasParams = easeTypes[string] || string.includes('Back') || string.includes('Elastic');
-    const parsedFn = /** @type {EasingFunction} */(hasParams ? /** @type {EasingFunctionWithParams} */(eases[string])() : eases[string]);
-    return parsedFn ? easesLookups[string] = parsedFn : none;
-  } else {
-    const split = string.slice(0, -1).split('(');
-    const parsedFn = /** @type {EasingFunctionWithParams} */(eases[split[0]]);
-    return parsedFn ? easesLookups[string] = parsedFn(...split[1].split(',')) : none;
-  }
+  const split = string.slice(0, -1).split('(');
+  const hasParams = split.length > 1;
+  const name = hasParams ? split[0] : string;
+  const ease = Object.hasOwn(eases, name) && eases[name];
+  const isFactory = easeTypes[name] || name.includes('Back') || name.includes('Elastic');
+  if (!ease || hasParams && !isFactory) return none;
+  return easesLookups[string] = isFactory ? ease(...(hasParams ? split[1].split(',') : [])) : ease;
 };
-
-const deprecated = ['steps(', 'irregular(', 'linear(', 'cubicBezier('];
 
 /**
  * @param  {EasingParam} ease
  * @return {EasingFunction}
  */
-const parseEase = ease => {
-  if (isStr(ease)) {
-    for (let i = 0, l = deprecated.length; i < l; i++) {
-      if (stringStartsWith(ease, deprecated[i])) {
-        console.warn(`String syntax for \`ease: "${ease}"\` has been removed from the core and replaced by importing and passing the easing function directly: \`ease: ${ease}\``);
-        return none;
-      }
-    }
-  }
-  const easeFunc = isFnc(ease) ? ease : isStr(ease) ? parseEaseString(/** @type {String} */(ease)) : none;
-  return easeFunc;
-};
+const parseEase = ease => isFnc(ease) ? ease : isStr(ease) ? parseEaseString(/** @type {String} */(ease)) : none;
 
-export { easeInPower, easeTypes, eases, parseEase, parseEaseString };
+export { easeTypes, eases, parseEase, parseEaseString };

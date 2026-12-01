@@ -1,4 +1,4 @@
-import { animate, createTimer, utils } from '../../dist/modules/index.js';
+import { animate, createTimer, utils } from 'animejs';
 
 const canvasEl = document.querySelector('canvas');
 const ctx = canvasEl.getContext('2d', { alpha: false });
@@ -62,6 +62,7 @@ for (let i = 0; i < maxParticules; i++) {
 }
 
 createTimer({
+  id: 'Canvas particles render loop',
   onUpdate: self => {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = .1;

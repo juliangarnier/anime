@@ -2,7 +2,7 @@ import {
   animate,
   onScroll,
   utils,
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 utils.set('.section', {
   rotate: () => utils.random(-45, 45),
@@ -19,7 +19,7 @@ animate('svg.logo', {
     axis: 'y',
     enter: 'max-=25% start',
     leave: 'min+=25% end',
-    sync: .5,
+    sync: .52,
     debug: true,
   }),
 });

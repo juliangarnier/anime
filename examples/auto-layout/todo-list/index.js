@@ -1,4 +1,4 @@
-import { createLayout, spring, stagger, $ } from '../../../dist/modules/index.js';
+import { createLayout, spring, stagger, $ } from 'animejs';
 
 const $container = /** @type {HTMLElement} */(document.getElementById('$container'));
 const $todoTemplate = /** @type {HTMLTemplateElement} */(document.getElementById('$todoTemplate'));
@@ -9,6 +9,7 @@ const $addInput = /** @type {HTMLInputElement} */(document.getElementById('$addI
 const $createForm = /** @type {HTMLFormElement} */(document.getElementById('$createForm'));
 
 const layout = createLayout($container, {
+  id: 'Todo list layout',
   properties: ['backgroundColor', 'color', 'accent-color'],
   ease: spring({ bounce: .3, duration: 450 }),
   leaveTo: {
@@ -33,7 +34,7 @@ const handleToggle = event => {
   const $targetList = $checkbox.checked ? $completed : $pending;
   $('.list').forEach($el => $el.classList.toggle('is-active', $el === $targetList));
   $('.item').forEach($el => $el.classList.toggle('is-floating', $el === $item));
-  layout.update(() => $targetList.insertBefore($item, $targetList.firstElementChild), { ease: 'inOutExpo' });
+  layout.update(() => $targetList.insertBefore($item, $targetList.firstElementChild), { id: 'Todo item toggle', ease: 'inOutExpo' });
 }
 
 const addItem = () => {
@@ -42,7 +43,7 @@ const addItem = () => {
   const $item = createItem(value);
   // debugger;
   $new.appendChild($item);
-  layout.update(() => $pending.insertBefore($item, $pending.firstElementChild));
+  layout.update(() => $pending.insertBefore($item, $pending.firstElementChild), { id: 'Todo item add' });
   $addInput.value = '';
 }
 
@@ -57,12 +58,13 @@ const handleAction = event => {
     layout.update(() => {
       $item.classList.add('is-removed');
     }, {
+      id: 'Todo item remove',
       ease: 'out(3.5)',
       onComplete: () => {
         if ($parent.children.length > 1) { // If there are more than one element left remove the element directly
           $item.remove();
         } else { // Otherwise wrap the removal into a layout.update() to avoid abrupt list resizing
-          layout.update(() => $item.remove())
+          layout.update(() => $item.remove(), { id: 'Todo list collapse' })
         }
       }
     });

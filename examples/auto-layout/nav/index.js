@@ -1,10 +1,12 @@
-import { createLayout, spring, $ } from '../../../dist/modules/index.js';
+import { createLayout, spring, $ } from 'animejs';
 
 const nav = createLayout('nav ul', {
+  id: 'Nav tabs layout',
   ease: spring({ bounce: .2, duration: 350 }),
 });
 
 const content = createLayout('.content', {
+  id: 'Nav content layout',
   enterFrom: {
     opacity: 0,
     duration: 500,
@@ -26,7 +28,7 @@ document.onclick = e => {
       $button.appendChild($('.button-bg')[0]);
       $('section').forEach($section => $section.classList.remove('is-active'));
       $(`section[data-color="${$button.dataset.color}"]`)[0].classList.add('is-active');
-      content.animate();
-    });
+      content.animate({ id: 'Nav content swap' });
+    }, { id: 'Nav tab switch' });
   }
 }

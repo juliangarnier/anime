@@ -97,7 +97,7 @@ export const lerp: typeof numberUtils.lerp & ChainedLerp;
  * @callback ChainedDamp
  * @param {Number} start - Starting value
  * @param {Number} end - Target value
- * @param {Number} deltaTime - Delta time in ms
+ * @param {Number} deltaTime - Delta time in the time unit of engine.timeUnit
  * @return {ChainableUtil}
  */
 export const damp: typeof numberUtils.damp & ChainedDamp;

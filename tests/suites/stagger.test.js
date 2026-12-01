@@ -78,6 +78,13 @@ suite('Stagger', () => {
     expect(staggerEls[4].style.transform).to.equal('translateX(10px)');
   });
 
+  test('Adds the start option to the first value of a range', () => {
+    const targets = [0, 1, 2, 3, 4].map(() => ({ x: 0 }));
+    const values = (start) => targets.map((target, i) => stagger([-10, 10], { start })(target, i, targets));
+    expect(values(100)).to.deep.equal([90, 95, 100, 105, 110]);
+    expect(values(0)).to.deep.equal([-10, -5, 0, 5, 10]);
+  });
+
   test('Distributes values across a unit range', () => {
     /** @type {NodeListOf<HTMLElement>} */
     const staggerEls = document.querySelectorAll('#stagger div');
@@ -189,6 +196,29 @@ suite('Stagger', () => {
       expect(getTweenDelay(getChildAtIndex(a, i)))
         .to.equal(getTweenDelay(getChildAtIndex(b, i)));
     }
+  });
+
+  test('Renders each target at its own jittered delay and shuffled value', () => {
+    const staggers = () => ({ delay: stagger(20, { jitter: 5, seed: 7 }), x: stagger([100, 500], { from: 'random', seed: 3 }) });
+    const targets = [0, 1, 2, 3, 4].map(() => ({ x: 0 }));
+    const used = staggers();
+    const animation = animate(targets, { x: used.x, delay: used.delay, duration: 200, ease: 'inQuad', autoplay: false });
+    // The same seeds replay the stagger values for identical targets.
+    const expected = staggers();
+    const references = [0, 1, 2, 3, 4].map(() => ({ x: 0 }));
+    const delays = references.map((target, i) => expected.delay(target, i, references));
+    const xs = references.map((target, i) => expected.x(target, i, references));
+    expect(new Set(xs).size).to.equal(targets.length);
+    // The smallest delay becomes the animation delay, seek times start after it.
+    const firstDelay = Math.min(...delays);
+    for (const time of [10, 60, 150, 260, 60]) {
+      animation.seek(time);
+      targets.forEach((target, i) => {
+        const progress = Math.min(1, Math.max(0, (time - (delays[i] - firstDelay)) / 200));
+        expect(target.x).to.be.closeTo(xs[i] * progress * progress, 1e-9);
+      });
+    }
+    animation.cancel();
   });
 
   test('Ramps jitter magnitude across order', () => {
@@ -575,6 +605,42 @@ suite('Stagger', () => {
     expect(tl.duration).to.equal(310); // 300 + 10
   });
 
+  test('Places timeline position ranges from the timeline end plus their first value', () => {
+    const ascending = createTimeline({ defaults: { duration: 10 }, autoplay: false })
+    .add('.target-class', { translateX: 50 }, stagger([0, 300]));
+    const descending = createTimeline({ defaults: { duration: 10 }, autoplay: false })
+    .add('.target-class', { translateX: 50 }, stagger([300, 0]));
+    const shifted = createTimeline({ defaults: { duration: 10 }, autoplay: false })
+    .add('.target-class', { translateX: 50 }, stagger([100, 400]));
+    const shiftedDescending = createTimeline({ defaults: { duration: 10 }, autoplay: false })
+    .add('.target-class', { translateX: 50 }, stagger([400, 100]));
+
+    for (let i = 0; i < 4; i++) {
+      expect(getChildAtIndex(ascending, i)._offset).to.equal(i * 100);
+      expect(getChildAtIndex(descending, i)._offset).to.equal(300 - i * 100);
+      expect(getChildAtIndex(shifted, i)._offset).to.equal(100 + i * 100);
+      expect(getChildAtIndex(shiftedDescending, i)._offset).to.equal(400 - i * 100);
+    }
+    expect(ascending.duration).to.equal(310);
+    expect(descending.duration).to.equal(310);
+  });
+
+  test('Adds the start of timeline position ranges to their first value', () => {
+    const numeric = createTimeline({ defaults: { duration: 10 }, autoplay: false })
+    .add('.target-class', { translateX: 50 }, stagger([100, 400], { start: 100 }));
+    const label = createTimeline({ defaults: { duration: 10 }, autoplay: false })
+    .label('LABEL', 100)
+    .add('.target-class', { translateX: 50 }, stagger([100, 400], { start: 'LABEL' }));
+    const zero = createTimeline({ defaults: { duration: 10 }, autoplay: false })
+    .add('.target-class', { translateX: 50 }, stagger([100, 400], { start: 0 }));
+
+    for (let i = 0; i < 4; i++) {
+      expect(getChildAtIndex(numeric, i)._offset).to.equal(200 + i * 100);
+      expect(getChildAtIndex(label, i)._offset).to.equal(200 + i * 100);
+      expect(getChildAtIndex(zero, i)._offset).to.equal(100 + i * 100);
+    }
+  });
+
   test('Staggers timeline positions with a numeric start', () => {
     const tl = createTimeline({ defaults: { duration: 10 }, autoplay: false })
     .add('.target-class', { id: 'staggered', translateX: 50 }, stagger(100, { start: 100 }))
@@ -614,5 +680,21 @@ suite('Stagger', () => {
     expect(getChildAtIndex(tl, 1)._head._toNumber).to.equal(200);
     expect(getChildAtIndex(tl, 2)._head._toNumber).to.equal(100);
     expect(getChildAtIndex(tl, 3)._head._toNumber).to.equal(0);
+  });
+
+  test('Rounds every stagger value to 7 decimals', () => {
+    const targets = Array.from({ length: 42 }, () => ({ x: 0 }));
+    const value = (fn, i) => fn(targets[i], i, targets);
+    // .02 plus 2 times .05 gave 0.12000000000000001.
+    expect(value(stagger(.05, { start: .02 }), 2)).to.equal(.12);
+    // 12 decimals added noise above 4096 and changed integers above 3.69e7.
+    expect(value(stagger(100, { start: .02 }), 41)).to.equal(4100.02);
+    expect(value(stagger(1, { start: 36893985 }), 0)).to.equal(36893985);
+    // The digits after the 7th decimal go.
+    expect(value(stagger(1 / 3), 1)).to.equal(.3333333);
+    // The value is rounded before the modifier, 15 times 33.3 is 499.5 and not 499.49999999999994.
+    expect(value(stagger(33.3, { modifier: Math.round }), 15)).to.equal(500);
+    const timeline = createTimeline({ autoplay: false }).add([targets[0], targets[1]], { x: 1, duration: 100 }, stagger(100, { start: 4100.02 }));
+    expect(getChildAtIndex(timeline, 0)._offset).to.equal(4100.02);
   });
 });

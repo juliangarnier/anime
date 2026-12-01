@@ -2,12 +2,12 @@ import {
   createTimeline,
   stagger,
   utils,
-} from '../../dist/modules/index.js';
+} from 'animejs';
 
 /**
  * @import {
  *   JSAnimation,
- * } from '../../dist/modules/index.js'
+ * } from 'animejs'
  */
 
 const { random, cos, sin, sqrt, PI } = Math;
@@ -29,6 +29,7 @@ for (let i = 0; i < count; i++) {
 }
 
 const tl = createTimeline({
+  id: 'Starlings flock loop',
   defaults: {
     loop: true,
     ease: 'inOut(1.3)',
@@ -37,6 +38,7 @@ const tl = createTimeline({
 });
 
 tl.add('div', {
+  id: 'Starlings birds swirl',
   x: $el => target.x + ($el[radius] * cos($el[theta])),
   y: $el => target.y + ($el[radius] * sin($el[theta])),
   duration: () => duration + utils.random(-100, 100),
@@ -49,18 +51,21 @@ tl.add('div', {
   },
 }, stagger((duration / count) * 1.125))
 .add(target, {
+  id: 'Starlings flock radius',
   r: () => win.w * utils.random(.05, .5, 2),
   duration: 1250,
 }, 0)
 .add(target, {
+  id: 'Starlings flock horizontal drift',
   x: () => utils.random(-win.w, win.w),
   modifier: x => x + sin(tl.currentTime * .0007) * (win.w * .65),
   duration: 2800,
 }, 0)
 .add(target, {
+  id: 'Starlings flock vertical drift',
   y: () => utils.random(-win.h, win.h),
   modifier: y => y + cos(tl.currentTime * .00012) * (win.h * .65),
   duration: 1800,
 }, 0);
 
-tl.seek(20000)
+tl.init().seek(20000)
