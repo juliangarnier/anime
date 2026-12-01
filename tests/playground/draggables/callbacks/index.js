@@ -3,7 +3,7 @@ import {
   createDraggable,
   utils,
   Draggable
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 const [ $log1, $log2 ] = utils.$('.log');
 const [ $container ] = /** @type {Array<HTMLElement>} */(utils.$('#container '));

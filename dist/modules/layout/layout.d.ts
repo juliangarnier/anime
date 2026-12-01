@@ -101,6 +101,8 @@ export type LayoutNodeProperties = Record<string, number | string | FunctionValu
     clientTop: number;
     width: number;
     height: number;
+    originX: number;
+    originY: number;
 };
 export type LayoutNode = {
     id: string;
@@ -117,6 +119,7 @@ export type LayoutNode = {
     isTarget: boolean;
     isEntering: boolean;
     isLeaving: boolean;
+    isScaling: boolean;
     hasTransform: boolean;
     inlineStyles: Array<string>;
     inlineTransforms: string | null;
@@ -139,6 +142,8 @@ export type LayoutNode = {
     measuredIsVisible: boolean;
     measuredIsRemoved: boolean;
     measuredIsInsideRoot: boolean;
+    measuredIsScalable: boolean;
+    measuredFillsBox: boolean;
     properties: LayoutNodeProperties;
     _head: LayoutNode | null;
     _tail: LayoutNode | null;

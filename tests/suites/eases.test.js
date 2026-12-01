@@ -11,6 +11,7 @@ import {
   spring,
   linear,
   steps,
+  irregular,
 } from '../../dist/modules/index.js';
 
 function createEasingParam(ease) {
@@ -186,6 +187,36 @@ suite('Eases', () => {
     });
   });
 
+  test('Expo and Elastic eases reach their end values without a jump', () => {
+    const nearEdge = 1e-9;
+    const expo = type => eases[type + 'Expo'];
+    const elastic = type => eases[type + 'Elastic']();
+    [expo, elastic].forEach(ease => {
+      expect(ease('in')(0)).to.equal(0);
+      expect(ease('in')(nearEdge)).to.be.closeTo(0, 1e-6);
+      expect(ease('out')(1)).to.equal(1);
+      expect(ease('out')(1 - nearEdge)).to.be.closeTo(1, 1e-6);
+      expect(ease('inOut')(nearEdge)).to.be.closeTo(0, 1e-6);
+      expect(ease('inOut')(1 - nearEdge)).to.be.closeTo(1, 1e-6);
+      expect(ease('outIn')(.5 - nearEdge)).to.be.closeTo(ease('outIn')(.5 + nearEdge), 1e-6);
+    });
+  });
+
+  test('Bounce eases return for a progress below 0', () => {
+    let reads = 0;
+    // The Bounce loop reads the progress on each step, so a loop that does not end throws here instead of freezing the suite
+    const progress = /** @type {Number} */(/** @type {unknown} */({ valueOf: () => { if (++reads > 100) throw new Error('The Bounce loop does not end'); return -.5; } }));
+    expect(eases.inBounce(progress)).to.be.closeTo(-2.234375, 1e-9);
+  });
+
+  test('Plays an invalid string ease with parameters as linear', () => {
+    ['inQuad(2)', 'none(2)', 'linear(0, 1)', 'inBack(', 'toString(1)'].forEach(ease => {
+      const target = { x: 0 };
+      animate(target, { x: 100, ease, duration: 100, autoplay: false }).seek(30);
+      expect(target.x, ease).to.equal(30);
+    });
+  });
+
   test('Custom power ease: in(x), out(x), inOut(x)', () => {
     const anim1 = animate('#target-id', createEasingParam('in(1)'));
     anim1.seek(50);
@@ -201,17 +232,12 @@ suite('Eases', () => {
   });
 
   test('Custom elastic ease: inElastic(x, y), outElastic(x, y), inOutElastic(x, y)', () => {
-    const anim1 = animate('#target-id', createEasingParam('in(1)'));
-    anim1.seek(50);
-    expect(getOpacityValue()).to.equal(.50);
-    utils.set('#target-id', {opacity: 0});
-    const anim2 = animate('#target-id', createEasingParam('in(1.5)'));
-    anim2.seek(50);
-    expect(getOpacityValue()).to.equal(.35);
-    utils.set('#target-id', {opacity: 0});
-    const anim3 = animate('#target-id', createEasingParam('in(2)'));
-    anim3.seek(50);
-    expect(getOpacityValue()).to.equal(.25);
+    ['inElastic', 'outElastic', 'inOutElastic'].forEach(name => {
+      const target = { x: 0 };
+      animate(target, { x: 100, ease: name + '(2, .5)', duration: 100, autoplay: false }).seek(30);
+      expect(target.x, name).to.be.closeTo(eases[name](2, .5)(.3) * 100, .001);
+      expect(target.x, name).to.not.be.closeTo(eases[name]()(.3) * 100, .5);
+    });
   });
 
   test('Spring ease overrides animation\'s duration parameter', () => {
@@ -405,6 +431,44 @@ suite('Eases', () => {
     expect(getOpacityValue()).to.equal(1);
   });
 
+  test('Gives each step of an irregular ease a random speed around a constant pace', () => {
+    const random = Math.random;
+    try {
+      // Correct: equal draws give every step the same speed, a linear ease even above a randomness of 1,
+      // broken: stops pushed past their step and clamped to 1 reach the end at 0.7 and hold
+      Math.random = () => .9;
+      const even = irregular(10, 3);
+      expect(even(.5)).to.be.closeTo(.5, 1e-9);
+      expect(even(.8)).to.be.closeTo(.8, 1e-9);
+      // Correct: a slow first step ends below the linear pace, broken: every stop lies above it
+      const draws = [.1, .9];
+      let draw = 0;
+      Math.random = () => draws[draw++ % 2];
+      const uneven = irregular(10, 1);
+      expect(uneven(1 / 9)).to.be.below(1 / 9);
+      expect(uneven(1)).to.equal(1);
+      // Correct: one stop still reaches 1, broken: a sum of no step divides by 0
+      expect(irregular(1)(.5)).to.equal(.5);
+    } finally {
+      Math.random = random;
+    }
+  });
+
+  test('Draws the steps of an irregular ease from its seed', () => {
+    // Correct: the same seed gives the same curve at each call, broken: a seed left unused draws
+    // new steps from Math.random, so two calls differ
+    const first = irregular(12, 1.5, 7);
+    const again = irregular(12, 1.5, 7);
+    const other = irregular(12, 1.5, 8);
+    const progresses = [.1, .25, .4, .55, .7, .85];
+    expect(progresses.map(first)).to.deep.equal(progresses.map(again));
+    expect(progresses.map(first)).to.not.deep.equal(progresses.map(other));
+    expect(first(1)).to.equal(1);
+    // Correct: a NaN seed is no seed, so two calls differ, broken: NaN seeds the generator, so two
+    // calls give the same curve
+    expect(progresses.map(irregular(12, 1.5, NaN))).to.not.deep.equal(progresses.map(irregular(12, 1.5, NaN)));
+  });
+
   test('Applies each property easing independently', () => {
     const target = { linear: 0, quadratic: 0 };
     const animation = animate(target, {
@@ -431,6 +495,40 @@ suite('Eases', () => {
     expect(calls[0][0]).to.equal(ease);
     expect(calls[0][1]).to.equal(animation);
     animation.cancel();
+  });
+
+  test('Throws a TypeError on assignment to the settlingDuration of a spring', () => {
+    const springEasing = spring();
+    // @ts-expect-error - settlingDuration is read only
+    expect(() => { springEasing.settlingDuration = 1000; }).to.throw(TypeError);
+    expect(springEasing.settlingDuration).to.equal(1760);
+  });
+
+  test('Runs a custom ease once per frame for the targets and properties that share it', () => {
+    let calls = 0;
+    const targets = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
+    const animation = animate(targets, { x: 100, y: 50, ease: p => { calls++; return p; }, duration: 100, autoplay: false });
+    calls = 0;
+    animation.seek(50);
+    expect(calls).to.equal(1);
+    expect(targets.map(target => [target.x, target.y])).to.deep.equal([[50, 25], [50, 25], [50, 25]]);
+    animation.cancel();
+  });
+
+  test('Plays the string syntax of factory eases as linear without a warning', () => {
+    const warn = console.warn;
+    let warnings = 0;
+    console.warn = () => warnings++;
+    try {
+      for (const ease of ['steps(4)', 'linear(0, 0.25, 1)', 'irregular(10)', 'cubicBezier(0.5, 0, 0.5, 1)']) {
+        const target = { x: 0 };
+        animate(target, { x: 100, ease, duration: 100, autoplay: false }).seek(30);
+        expect(target.x, ease).to.equal(30);
+      }
+    } finally {
+      console.warn = warn;
+    }
+    expect(warnings).to.equal(0);
   });
 
 });

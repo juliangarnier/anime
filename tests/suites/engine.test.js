@@ -22,6 +22,13 @@ async function waitForCompletion(animation) {
   }
 }
 
+// Shadow document.hidden and send visibilitychange, the tab stays visible so the host frames continue.
+/** @param {Boolean} hidden */
+function setDocumentHidden(hidden) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
 suite('Engine', () => {
 
   test('Initial offset position should be properly calculated on cold start', resolve => {
@@ -116,6 +123,42 @@ suite('Engine', () => {
     }
   });
 
+  test('Holds an animation created in a hidden document at its beginning until the document shows', async () => {
+    let renders = 0;
+    setDocumentHidden(true);
+    const animation = animate('#target-id', { translateX: 100, duration: 1000, onRender: () => renders++ });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(engine.paused).to.equal(true);
+      expect(renders).to.equal(0);
+      setDocumentHidden(false);
+      expect(engine.paused).to.equal(false);
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      expect(renders).to.be.above(0);
+      expect(animation.currentTime).to.be.below(300);
+    } finally {
+      animation.cancel();
+      Reflect.deleteProperty(document, 'hidden');
+      engine.resume();
+    }
+  });
+
+  test('Keeps the engine running in a hidden document when pauseOnDocumentHidden is false', async () => {
+    engine.pauseOnDocumentHidden = false;
+    setDocumentHidden(true);
+    const animation = animate('#target-id', { translateX: 100, duration: 50 });
+    try {
+      await waitForCompletion(animation);
+      expect(engine.paused).to.equal(false);
+      expect(animation.completed).to.equal(true);
+    } finally {
+      animation.cancel();
+      Reflect.deleteProperty(document, 'hidden');
+      engine.pauseOnDocumentHidden = true;
+    }
+  });
+
   test('Default precision should be 4', () => {
 
     const [ $target ] = utils.$('#target-id');
@@ -193,4 +236,14 @@ suite('Engine', () => {
     }, 150)
 
   });
+
+  test('Throws a TypeError on assignment to the deltaTime of the engine', () => {
+    const deltaTime = engine.deltaTime;
+    // @ts-expect-error - deltaTime is read only
+    expect(() => { engine.deltaTime = 16; }).to.throw(TypeError);
+    expect(engine.deltaTime).to.equal(deltaTime);
+    // @ts-expect-error - computeDeltaTime is removed
+    expect(engine.computeDeltaTime).to.equal(undefined);
+  });
+
 });

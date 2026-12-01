@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -109,7 +109,7 @@ const set = (targets, parameters) => {
   if (globals.globals.editor && globals.globals.editor.addSet) {
     return globals.globals.editor.addSet(targets, parameters);
   }
-  parameters.duration = consts.minValue;
+  parameters.duration = 0;
   // Do not overrides currently active tweens by default
   parameters.composition = values.setValue(parameters.composition, consts.compositionTypes.none);
   // Skip init() and force rendering by playing the animation

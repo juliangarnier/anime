@@ -721,6 +721,21 @@ suite('Controls', () => {
     expect($target.style.width).to.equal('400px');
   });
 
+  test('Refresh an animation from value with fewer numbers than its to value', () => {
+    let from = '0 0 0';
+    const target = { d: '0 0 0' };
+    const animation1 = animate(target, {
+      d: { from: () => from, to: '10 20 30' },
+      duration: 100,
+      ease: 'linear',
+      autoplay: false
+    });
+    from = '5 5';
+    animation1.refresh();
+    expect([0, 50, 100].map(time => (animation1.seek(time), target.d))).to.deep.equal(['5 5 0', '7.5 12.5 15', '10 20 30']);
+    animation1.cancel();
+  });
+
   test('Refresh an animation from value with unit conversion', () => {
     const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
     $target.setAttribute('data-width', '50vw');
@@ -740,6 +755,27 @@ suite('Controls', () => {
     expect(refreshedFromWidth).to.be.below(initialFromWidth);
     animation1.seek(100);
     expect($target.style.width).to.equal('400px');
+  });
+
+  test('Refresh an animation that reads its start value in another unit', () => {
+    const $target = document.createElement('div');
+    document.body.appendChild($target);
+    const animation1 = animate($target, {
+      rotate: () => '1turn',
+      duration: 100,
+      ease: 'linear',
+      autoplay: false
+    });
+    try {
+      utils.set($target, { rotate: '180deg' });
+      animation1.refresh().seek(0);
+      expect(utils.get($target, 'rotate')).to.equal('0.5turn');
+      animation1.seek(50);
+      expect(utils.get($target, 'rotate')).to.equal('0.75turn');
+    } finally {
+      animation1.cancel();
+      $target.remove();
+    }
   });
 
   test('Refresh an animation with from / to values', () => {
@@ -842,14 +878,39 @@ suite('Controls', () => {
     }
     timer1.stretch(0);
     expect(timer1.duration).to.equal(minValue);
-    expect(timer1.iterationDuration).to.equal(minValue);
+    expect(timer1.iterationDuration).to.equal(minValue / 4);
+  });
+
+  test('Keeps the iteration duration exact over repeated stretches', () => {
+    const timer1 = createTimer({ duration: 100, autoplay: false });
+    const timer2 = createTimer({ duration: 100, autoplay: false, loop: 3 });
+    for (let i = 1; i < 1000; i++) {
+      timer1.stretch(i * 100);
+      timer2.stretch(i * 100);
+    }
+    // Scaling the iteration on each stretch gave 23300.00000000001 at 23300.
+    expect(timer1.iterationDuration).to.equal(99900);
+    expect(timer2.iterationDuration).to.equal(24975);
+  });
+
+  test('Completes an animation stretched to a duration with floating point noise on a seek to the rounded duration', () => {
+    let completes = 0;
+    const target = { x: 0 };
+    const animation = animate(target, { x: 100, duration: 100, delay: 50, ease: 'linear', autoplay: false, onComplete: () => completes++ });
+    animation.stretch(30.000000000000004);
+    animation.seek(30);
+    expect(animation.duration).to.equal(30);
+    expect(animation.completed).to.equal(true);
+    expect(completes).to.equal(1);
+    expect(target.x).to.equal(100);
   });
 
   test('Stretch an animation', () => {
     const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
     const animation1 = animate($target, {
-      width: [{to: 100, duration: 100}, {to: 100, duration: 200}],
+      width: [{to: 100, duration: 100}, {to: 200, duration: 200}],
       duration: 100,
+      ease: 'linear',
       autoplay: false
     });
     expect(animation1.duration).to.equal(300);
@@ -865,13 +926,15 @@ suite('Controls', () => {
     expect(getChildAtIndex(animation1, 1)._updateDuration).to.equal(20);
     animation1.stretch(0);
     expect(animation1.duration).to.equal(minValue);
-    expect(getChildAtIndex(animation1, 0)._updateDuration).to.equal(minValue);
-    expect(getChildAtIndex(animation1, 1)._updateDuration).to.equal(minValue);
-    // NOTE: Once an animation duration has been stretched to 0, all tweens are set to 0
     animation1.stretch(30);
     expect(animation1.duration).to.equal(30);
-    expect(getChildAtIndex(animation1, 0)._updateDuration).to.equal(30);
-    expect(getChildAtIndex(animation1, 1)._updateDuration).to.equal(30);
+    // A stretch to 0 keeps the proportions of the tweens, so a later stretch gives them back.
+    expect(getChildAtIndex(animation1, 0)._updateDuration).to.equal(10);
+    expect(getChildAtIndex(animation1, 1)._updateDuration).to.equal(20);
+    animation1.seek(10);
+    expect($target.style.width).to.equal('100px');
+    animation1.seek(20);
+    expect($target.style.width).to.equal('150px');
   });
 
   test('Stretch an timeline', () => {
@@ -1304,6 +1367,51 @@ suite('Controls', () => {
         animation.cancel();
       }
     }
+  });
+
+  test('Throws a TypeError on assignment to duration, iterationDuration or deltaTime', () => {
+    const instances = [
+      createTimer({ duration: 100, autoplay: false }),
+      animate({ x: 0 }, { x: 100, duration: 100, autoplay: false }),
+      createTimeline({ autoplay: false }).add({ x: 0 }, { x: 100, duration: 100 }),
+    ];
+    for (const instance of instances) {
+      for (const name of ['duration', 'iterationDuration', 'deltaTime']) {
+        const value = instance[name];
+        expect(() => { instance[name] = 1000; }).to.throw(TypeError);
+        expect(instance[name]).to.equal(value);
+      }
+      instance.cancel();
+    }
+  });
+
+  test('Removes computeDeltaTime from timers, animations and timelines', () => {
+    const instances = [
+      createTimer({ duration: 100, autoplay: false }),
+      animate({ x: 0 }, { x: 100, duration: 100, autoplay: false }),
+      createTimeline({ autoplay: false }).add({ x: 0 }, { x: 100, duration: 100 }),
+    ];
+    for (const instance of instances) {
+      // @ts-expect-error - computeDeltaTime is removed
+      expect(instance.computeDeltaTime).to.equal(undefined);
+      instance.cancel();
+    }
+  });
+
+  test('Rounds the duration of a stretch to 7 decimals', () => {
+    const animation = animate({ x: 0 }, { x: 100, duration: 1000, autoplay: false });
+    animation.stretch(1000 / 3);
+    expect(animation.duration).to.equal(333.3333333);
+  });
+
+  test('Restores the original inline styles on revert after a keyframes animation', () => {
+    const $target = document.body.appendChild(document.createElement('div'));
+    $target.setAttribute('style', 'opacity: 0.5; width: 0px;');
+    const animation = animate($target, { opacity: [{ to: 0 }, { to: 1 }], width: [{ to: 100 }, { to: 200 }], autoplay: false });
+    animation.seek(500);
+    animation.revert();
+    expect($target.getAttribute('style')).to.equal('opacity: 0.5; width: 0px;');
+    $target.remove();
   });
 
 });

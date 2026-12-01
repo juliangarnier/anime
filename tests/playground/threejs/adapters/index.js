@@ -12,12 +12,12 @@ import {
 import { uniform } from 'three/tsl';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 
-import { engine, animate, createTimeline, createTimer, stagger, utils } from '../../../../dist/modules/index.js';
+import { engine, animate, createTimeline, createTimer, stagger, utils } from 'animejs';
 
 // Side-effect import: registers the Object3D adapter so animate() and
 // utils.set() accept raw three.js objects with flat properties
 // (x, rotateY, scale, opacity, color, ...).
-import { getInstances, commitChanges } from '../../../../dist/modules/adapters/three/index.js';
+import { getInstances, commitChanges } from 'animejs/adapters/three';
 
 engine.fps = 60;
 // renderer + camera

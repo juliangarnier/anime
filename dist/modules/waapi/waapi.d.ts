@@ -13,7 +13,7 @@ export class WAAPIAnimation {
     /** @type {Callback<this>} */
     onComplete: Callback<this>;
     /** @type {Number} */
-    duration: number;
+    _duration: number;
     /** @type {Boolean} */
     muteCallbacks: boolean;
     /** @type {Boolean} */
@@ -45,6 +45,7 @@ export class WAAPIAnimation {
     forEach(callback: ((animation: globalThis.Animation) => any) | string): this;
     set speed(speed: number);
     get speed(): number;
+    get duration(): number;
     set currentTime(time: number);
     get currentTime(): number;
     set progress(progress: number);

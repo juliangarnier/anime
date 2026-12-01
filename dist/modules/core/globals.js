@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -73,7 +73,7 @@ const globals = {
   defaults,
   /** @type {Number} */
   precision: 4,
-  /** @type {Number} equals 1 in ms mode, 0.001 in s mode */
+  /** @type {Number} equals 1 in ms mode, 1000 in s mode */
   timeScale: 1,
   /** @type {Number} */
   tickThreshold: 200,
@@ -99,7 +99,7 @@ const makeTweakable = (type, name, fn) => function() {
 
 // The build writes the package version in place of the placeholder, the type stays a string.
 /** @type {string} */
-const version = '5.0.0-beta.3';
+const version = '5.0.0-beta.4';
 
 const globalVersions = { version, engine: null };
 

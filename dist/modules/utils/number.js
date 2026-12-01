@@ -1,11 +1,11 @@
 /**
  * Anime.js - utils - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
-import { clamp, lerp, round, snap } from '../core/helpers.js';
+import { lerp, snap, clamp, round } from '../core/helpers.js';
 
 /**
  * Rounds a number to fixed decimal places
@@ -73,7 +73,7 @@ const radToDeg = radians => radians * 180 / Math.PI;
  *
  * @param  {Number} start - Starting value
  * @param  {Number} end - Target value
- * @param  {Number} deltaTime - Delta time in ms
+ * @param  {Number} deltaTime - Delta time in the time unit
  * @param  {Number} factor - Interpolation factor in the range [0, 1]
  * @return {Number} The interpolated value
  */

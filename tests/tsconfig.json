@@ -2,9 +2,10 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "baseUrl": ".",
+    // The benchmark page runs the 4.5.0 release, typed as the current API it is written against.
     "paths": {
-      "animejs": ["../dist/modules/index.js"],
-      "animejs/adapters/three": ["../dist/modules/adapters/three/index.js"],
+      "animejs-4.5.0": ["../dist/modules/index.d.ts"],
+      "animejs-4.5.0/*": ["../dist/modules/*/index.d.ts"]
     }
   },
   "include": ["**/*.js"],

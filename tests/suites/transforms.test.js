@@ -592,7 +592,8 @@ suite('Transforms', () => {
       translateX: 'calc(calc(15px * 2) - 42rem)',
       duration: 10,
     });
-    expect($target.style.transform).to.equal('translateX(calc(0px + 0rem))');
+    // Browsers serialize the zero start of the subtraction with either sign, both translate by 0
+    expect($target.style.transform).to.be.oneOf(['translateX(calc(0px + 0rem))', 'translateX(calc(0px - 0rem))']);
     animation.pause().seek(animation.duration);
     expect($target.style.transform).to.equal('translateX(calc(30px - 42rem))');
   });
@@ -1258,6 +1259,35 @@ suite('Transforms', () => {
         animation.cancel();
       }
     }
+  });
+
+  test('Writes individual transforms over transform whatever their order', () => {
+    /** @type {HTMLElement} */
+    const $target = document.querySelector('#target-id');
+    for (const params of [{ x: 100, transform: 'rotate(45deg)' }, { transform: 'rotate(45deg)', x: 100 }]) {
+      const animation = animate($target, { ...params, duration: 100, autoplay: false });
+      animation.seek(100);
+      expect($target.style.transform).to.equal('translateX(100px)');
+      animation.revert();
+    }
+  });
+
+  test('Writes the transform after the other animated styles', () => {
+    /** @type {HTMLElement} */
+    const $target = document.querySelector('#target-id');
+    const animation = animate($target, { x: 100, opacity: .5, duration: 100, autoplay: false });
+    animation.seek(100);
+    expect($target.getAttribute('style')).to.equal('opacity: 0.5; transform: translateX(100px);');
+    animation.revert();
+  });
+
+  test('Animates the other transforms of an animation with an empty keyframe array', () => {
+    const $target = document.body.appendChild(document.createElement('div'));
+    const animation = animate($target, { x: 100, y: [], duration: 100, ease: 'linear', autoplay: false });
+    animation.seek(50);
+    expect($target.style.transform).to.equal('translateX(50px)');
+    animation.cancel();
+    $target.remove();
   });
 
 });

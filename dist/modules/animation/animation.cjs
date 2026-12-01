@@ -1,6 +1,6 @@
 /**
  * Anime.js - animation - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -53,16 +53,23 @@ var composition = require('./composition.cjs');
 // Use a named slot for inlineValueStore so numeric originals do not slow later updates.
 /** @type {InlineValueStore} */
 const inlineValueStore = Object.create(null);
-// Seed value with noOriginalValueSymbol so revert leaves a property whose start value came from a sibling
-// to that sibling instead of restoring undefined.
 inlineValueStore.value = consts.noOriginalValueSymbol;
 
-// Jump to the to value at any time past the start, floating point cannot resolve minValue after a delay
-// so a ramp over a duration 0 tween stops short of the to value.
-/** @type {EasingFunction} */
-const jumpEase = t => t > 0 ? 1 : 0;
-
 let JSAnimationId = 0;
+
+/**
+ * Divides the duration of an animation between its keyframes
+ * The last keyframe takes the rest, so the parts rounded to 7 decimals add up to the duration.
+ *
+ * @param {Number} duration
+ * @param {Number} index
+ * @param {Number} length
+ * @return {Number}
+ */
+const getKeyframeDuration = (duration, index, length) => {
+  const part = duration / length;
+  return index < length - 1 ? part : duration - (length - 1) * helpers.fromMs(helpers.toMs(part));
+};
 
 /**
  * @param {DurationKeyframes | PercentageKeyframes} keyframes
@@ -112,21 +119,21 @@ const generateKeyframes = (keyframes, parameters) => {
         if (helpers.isKey(name)) {
           let propArray = /** @type {Array} */(properties[name]);
           if (!propArray) propArray = properties[name] = [];
-          const duration = offset * totalDuration;
+          // End each keyframe on a rounded time, so the rounded durations add up to the total.
+          const duration = helpers.fromMs(helpers.toMs(offset * totalDuration));
           const length = propArray.length;
-          const prevKey = propArray[length - 1];
           const keyObj = { to: prop[name] };
           let durProgress = 0;
           for (let i = 0; i < length; i++) {
             durProgress += propArray[i].duration;
           }
           if (length === 1) {
-            keyObj.from = prevKey.to;
+            keyObj.from = propArray[0].to;
           }
           if (prop.ease) {
             keyObj.ease = prop.ease;
           }
-          keyObj.duration = duration - (length ? durProgress : 0);
+          keyObj.duration = duration - durProgress;
           propArray.push(keyObj);
         }
       }
@@ -158,21 +165,24 @@ const generateKeyframes = (keyframes, parameters) => {
 };
 
 /**
- * Sets _hasSharedProgress and _hasSimpleTweens from the tween list.
+ * Ends each tween that ends with its iteration on the iteration duration, then sets _hasSharedProgress and _hasSimpleTweens from the tween list.
  * @param {JSAnimation} animation
+ * @param {Number} iterationDuration
  */
-const classifyTweens = (animation) => {
+const initTweens = (animation, iterationDuration) => {
   const head = animation._head;
   // Share the ease when every tween has one timing, the identity ease has no call to save.
-  // Shared progress holds while every tween keeps _changeDuration equal to _updateDuration,
-  // so the timeline composition clears it when it shortens one.
+  // Shared progress holds while every tween keeps _changeDuration equal to _updateDuration.
   let shared = !!(head && head._next && head._ease !== none.none);
   // Simple tweens lerp a number into a JavaScript object, directly or through an adapter setter, with no keyframe,
   // sibling or blend, so they take renderSimpleTweens and skip the gate clauses of the general loop.
   let simple = !!head;
   let previous = null;
   let tween = head;
-  while (tween && (shared || simple)) {
+  while (tween) {
+    // End a tween that ends with its iteration at the iteration duration itself, so a render at the duration gives its end value.
+    const duration = iterationDuration - tween._startTime;
+    if (tween._changeDuration === tween._updateDuration && helpers.abs(duration - tween._updateDuration) <= consts.minValue) tween._changeDuration = tween._updateDuration = duration;
     if (shared && (
       tween._ease !== head._ease ||
       tween._startTime !== head._startTime ||
@@ -190,6 +200,70 @@ const classifyTweens = (animation) => {
   }
   animation._hasSharedProgress = shared;
   animation._hasSimpleTweens = simple;
+};
+
+/**
+ * Stretches an animation, or a timer of a timeline, to a duration in ms and scales its tweens.
+ * @param  {JSAnimation|Timer} animation
+ * @param  {Number} duration
+ * @return {Number|undefined} The time scale when the duration changed
+ */
+const stretchAnimation = (animation, duration) => {
+  const timeScale = timer.stretchTimer(animation, duration);
+  if (!helpers.isUnd(timeScale)) helpers.forEachChildren(animation, (/** @type {Tween} */tween) => {
+    // Rounding is necessary here to minimize floating point errors
+    // Round the end of a tween and derive its durations from it, so a tween that ends with its iteration ends on the rounded iteration duration.
+    const startTime = helpers.roundTime(tween._startTime * timeScale);
+    tween._updateDuration = helpers.roundTime((tween._startTime + tween._updateDuration) * timeScale) - startTime || consts.minValue;
+    tween._changeDuration = helpers.roundTime((tween._startTime + tween._changeDuration) * timeScale) - startTime || consts.minValue;
+    tween._currentTime *= timeScale;
+    tween._startTime = startTime;
+    tween._keyStart = helpers.roundTime(tween._keyStart * timeScale);
+    tween._keyEnd = helpers.roundTime(tween._keyEnd * timeScale);
+  });
+  return timeScale;
+};
+
+/**
+ * Resolves the function-based values of an animation again.
+ * @param {JSAnimation} animation
+ */
+const refreshTweens = animation => {
+  helpers.forEachChildren(animation, (/** @type {Tween} */tween) => {
+    const toFunc = tween._toFunc;
+    const fromFunc = tween._fromFunc;
+    // Treat noop as a literal start value so only a real _fromFunc runs again.
+    const hasFromFunc = fromFunc && fromFunc !== consts.noop;
+    if (toFunc || hasFromFunc) {
+      // Set NaN so the tween writes its new values at the next render.
+      tween._currentTime = NaN;
+      // When only toFunc exists, get from value from target
+      values.setFromValue(tween, hasFromFunc ? fromFunc() : values.getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType));
+      if (toFunc) {
+        const computedToValue = toFunc();
+        const toValue = helpers.isObj(computedToValue) && !helpers.isUnd(computedToValue.to) ? computedToValue.to : computedToValue;
+        if (helpers.isArr(toValue)) {
+          const { t, n, u, o, d } = values.decomposeRawValue(toValue[0]);
+          let number = n;
+          if (u !== tween._unit && tween.target[consts.isDomSymbol]) {
+            number = units.convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true);
+          }
+          tween._fromNumbers = helpers.cloneArray(d);
+          tween._fromNumber = o ? values.getRelativeValue(tween._fromNumber, number, o) : number;
+          values.decomposeRawValue(toValue[1]);
+        } else {
+          values.decomposeRawValue(toValue);
+        }
+        const { d, s, o, n } = values.decomposedOriginalValue;
+        tween._toNumbers = helpers.cloneArray(d);
+        tween._strings = helpers.cloneArray(s);
+        // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
+        tween._toNumber = o ? values.getRelativeValue(tween._fromNumber, n, o) : n;
+      }
+    }
+  });
+  // This forces setter animations to render once
+  if (animation._duration === consts.minValue) animation.restart();
 };
 
 class JSAnimation extends timer.Timer {
@@ -249,6 +323,9 @@ class JSAnimation extends timer.Timer {
     const animEase = values.setValue(ease, animDefaults.ease);
     const animPlaybackEase = values.setValue(playbackEase, animDefaults.playbackEase);
     const parsedAnimPlaybackEase = animPlaybackEase ? parser.parseEase(animPlaybackEase) : null;
+    // Set the playback ease before the tweens, the timeline reads it to compose them.
+    /** @type {EasingFunction} */
+    this._ease = parsedAnimPlaybackEase;
     const hasSpring = !helpers.isUnd(/** @type {Spring} */(animEase).ease);
     const tEasing = hasSpring ? /** @type {Spring} */(animEase).ease : values.setValue(ease, parsedAnimPlaybackEase ? 'linear' : animDefaults.ease);
     const tDuration = hasSpring ? /** @type {Spring} */(animEase).settlingDuration : values.setValue(duration, animDefaults.duration);
@@ -341,15 +418,23 @@ class JSAnimation extends timer.Timer {
             // Standalone animations only pass prevTween when the property has multiple keyframes
             const tailTween = tweenComposition !== consts.compositionTypes.none ? targets.getReplaceLookups(target)[propName] : null;
             const prevSiblingTween = parent && tailTween && tailTween.parent.parent === parent ? tailTween : prevTween;
-            // Sample the previous child at the position of the new one, a function value can read its value.
-            if (prevSiblingTween && prevSiblingTween !== prevTween && prevSiblingTween.parent !== this) parent.sampleChild(prevSiblingTween.parent, this, this._offset);
+            // Sample the previous child where the tween starts, before its delay for a delay function and with it for the value functions.
+            const isSampled = prevSiblingTween && prevSiblingTween.parent !== this;
+            let sampledTime = isSampled ? parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime) : NaN;
+            // Default delay value should only be applied to the first tween
+            let tweenDelay = helpers.toMs(values.getFunctionValue(values.setValue(key?.delay, (!tweenIndex ? tDelay : 0)), target, ti, tl, prevSiblingTween));
+            if (isSampled) sampledTime = parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime + tweenDelay, sampledTime);
             const rawToValue = isFirstFrameValues ? firstToValue : key ? key.to : keyframe;
             let toFunc = isFirstFrameValues ? null : values.getValueResolver(rawToValue, target, ti, tl, prevSiblingTween);
-            const computedToValue = toFunc ? toFunc() : rawToValue;
+            let computedToValue = toFunc ? toFunc() : rawToValue;
 
             let tweenToValue;
             // Allows function based values to return an object syntax value ({to: v})
             if (!isFirstFrameValues && helpers.isObj(computedToValue) && !helpers.isUnd(computedToValue.to)) {
+              // Keep the delay read before the call when the keyframe sets none, so a delay function runs once.
+              tweenDelay = helpers.isUnd(computedToValue.delay) && helpers.isUnd(key?.delay) ? tweenDelay : helpers.toMs(values.getFunctionValue(values.setValue(computedToValue.delay, !tweenIndex ? tDelay : 0), target, ti, tl, prevSiblingTween));
+              // Sample again at the delay of the object, and call the function again when the sample moves.
+              if (isSampled && parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime + tweenDelay, sampledTime) !== sampledTime && toFunc) computedToValue = toFunc();
               key = computedToValue;
               tweenToValue = computedToValue.to;
             } else {
@@ -366,20 +451,18 @@ class JSAnimation extends timer.Timer {
             const hasSpring = !helpers.isUnd(keyEasing) && !helpers.isUnd(/** @type {Spring} */(keyEasing).ease);
             const tweenEasing = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
             // Calculate default individual keyframe duration by dividing the tl of keyframes
-            const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing).settlingDuration : values.getFunctionValue(values.setValue(key?.duration, (l > 1 ? values.getFunctionValue(tDuration, target, ti, tl, prevSiblingTween) / l : tDuration)), target, ti, tl, prevSiblingTween);
-            // Default delay value should only be applied to the first tween
-            const tweenDelay = values.getFunctionValue(values.setValue(key?.delay, (!tweenIndex ? tDelay : 0)), target, ti, tl, prevSiblingTween);
+            const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing)._settlingDuration : helpers.toMs(values.getFunctionValue(values.setValue(key?.duration, (l > 1 ? getKeyframeDuration(values.getFunctionValue(tDuration, target, ti, tl, prevSiblingTween), tweenIndex, l) : tDuration)), target, ti, tl, prevSiblingTween));
             // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
             const tweenModifier = key?.modifier || tModifier;
-            const hasFromvalue = !helpers.isUnd(tweenFromValue);
+            const hasFromValue = !helpers.isUnd(tweenFromValue);
             const hasToValue = isFirstFrameValues || !helpers.isUnd(tweenToValue);
             const isFromToArray = helpers.isArr(tweenToValue);
-            const isFromToValue = isFirstFrameValues || isFromToArray || (hasFromvalue && hasToValue);
+            const isFromToValue = isFirstFrameValues || isFromToArray || (hasFromValue && hasToValue);
             // prevTween skips muted keyframes, so only the index tells a first keyframe from a later one.
             const tweenStartTime = tweenIndex ? lastTweenChangeEndTime + tweenDelay : tweenDelay;
 
             // Force a onRender callback if the animation contains at least one from value and autoplay is set to false
-            if (!shouldTriggerRender && !tweenMuted && (hasFromvalue || isFromToArray || isFirstFrameValues)) shouldTriggerRender = 1;
+            if (!shouldTriggerRender && !tweenMuted && (hasFromValue || isFromToArray || isFirstFrameValues)) shouldTriggerRender = 1;
 
             let prevSibling = prevTween;
             if (!prevTween && tweenComposition !== consts.compositionTypes.none) prevSibling = composition.getPreviousSibling(target, propName, this, tweenStartTime);
@@ -411,7 +494,6 @@ class JSAnimation extends timer.Timer {
               const originalValue = prevTween ? undefined : values.getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
               if (!prevTween) {
                 inlineValue = inlineValueStore.value;
-                inlineValueStore.value = consts.noOriginalValueSymbol;
               }
               if (fromType === consts.valueTypes.NUMBER) {
                 if (!prevSibling) values.decomposeRawValue(originalValue);
@@ -431,12 +513,11 @@ class JSAnimation extends timer.Timer {
                 const originalValue = useSibling ? prevSibling._value : values.getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
                 if (!useSibling) {
                   inlineValue = inlineValueStore.value;
-                  inlineValueStore.value = consts.noOriginalValueSymbol;
                 }
                 values.decomposeRawValue(originalValue);
               }
               ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = values.decomposedOriginalValue);
-              if (hasFromvalue) {
+              if (hasFromValue) {
                 values.decomposeRawValue(tweenFromValue);
               } else if (prevTween) {
                 values.decomposeTweenValue(prevTween);
@@ -446,7 +527,6 @@ class JSAnimation extends timer.Timer {
                 const originalValue = useSibling ? prevSibling._value : values.getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
                 if (!useSibling) {
                   inlineValue = inlineValueStore.value;
-                  inlineValueStore.value = consts.noOriginalValueSymbol;
                 }
                 values.decomposeRawValue(originalValue);
               }
@@ -459,7 +539,6 @@ class JSAnimation extends timer.Timer {
               if (!prevSibling) {
                 const originalValue = values.getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
                 inlineValue = inlineValueStore.value;
-                inlineValueStore.value = consts.noOriginalValueSymbol;
                 originalNumber = values.decomposeRawValue(originalValue).n;
               } else {
                 originalNumber = prevSibling._toNumber;
@@ -471,7 +550,7 @@ class JSAnimation extends timer.Timer {
               toNumber = values.getRelativeValue(fromNumber, toNumber, toOperator);
             }
 
-            // Values omogenisation in cases of type difference between "from" and "to"
+            // Values homogenization in cases of type difference between "from" and "to"
             if (fromType !== toType) {
               if (fromType === consts.valueTypes.COMPLEX || toType === consts.valueTypes.COMPLEX) {
                 if (fromType === consts.valueTypes.COMPLEX) {
@@ -519,14 +598,13 @@ class JSAnimation extends timer.Timer {
 
             // Tween factory
 
-            // Rounding is necessary here to minimize floating point errors when working in seconds
-            const tweenUpdateDuration = helpers.round(+tweenDuration || consts.minValue, 12);
+            const tweenUpdateDuration = tweenDuration || consts.minValue;
 
             // Resolve the adapter setter once so render skips the lookup per frame.
             const tweenSetter = adapterProp ? adapterProp.set : null;
 
-            // Rounding is necessary here to minimize floating point errors when working in seconds
-            lastTweenChangeEndTime = helpers.round(tweenStartTime + tweenUpdateDuration, 12);
+            // Rounding is necessary here to minimize floating point errors of decimal times
+            lastTweenChangeEndTime = helpers.round(tweenStartTime + tweenUpdateDuration, 7);
 
             /** @type {Tween} */
             const tween = {
@@ -536,8 +614,8 @@ class JSAnimation extends timer.Timer {
               _value: null,
               _toFunc: toFunc,
               // Store noop in _fromFunc for a literal start value so no tween needs a _hasFromValue field.
-              _fromFunc: fromFunc || (hasFromvalue || isFromToArray || isFirstFrameValues ? consts.noop : null),
-              _ease: tweenUpdateDuration === consts.minValue ? jumpEase : parser.parseEase(tweenEasing),
+              _fromFunc: fromFunc || (hasFromValue || isFromToArray || isFirstFrameValues ? consts.noop : null),
+              _ease: parser.parseEase(tweenEasing),
               _fromNumbers: fromNumbers ? helpers.cloneArray(fromNumbers) : consts.emptyArray,
               _toNumbers: toNumbers ? helpers.cloneArray(toNumbers) : consts.emptyArray,
               _strings: toStrings ? helpers.cloneArray(toStrings) : consts.emptyArray,
@@ -625,9 +703,7 @@ class JSAnimation extends timer.Timer {
         tween._keyStart -= iterationDelay;
         tween._keyEnd -= iterationDelay;
       });
-      iterationDuration -= iterationDelay;
-    } else {
-      iterationDelay = 0;
+      iterationDuration = helpers.round(iterationDuration - iterationDelay, 7);
     }
 
     // Prevents iterationDuration to be NaN if no valid animatable props have been provided
@@ -641,98 +717,40 @@ class JSAnimation extends timer.Timer {
     /** @type {String|Number} */
     this.id = !helpers.isUnd(id) ? id : JSAnimationId;
     /** @type {Number} */
-    this.duration = iterationDuration === consts.minValue ? consts.minValue : helpers.clampInfinity(((iterationDuration + this._loopDelay) * this.iterationCount) - this._loopDelay) || consts.minValue;
+    this._duration = iterationDuration === consts.minValue ? consts.minValue : helpers.getTotalDuration(iterationDuration, this._loopDelay, this.iterationCount);
     // Swap onRender for noop once so render never tests a mute flag.
     /** @type {Callback<this>} */
     this.onRender = animationMuted ? consts.noop : onRender || animDefaults.onRender;
-    /** @type {EasingFunction} */
-    this._ease = parsedAnimPlaybackEase;
-    // Classify in a module function, more constructor code can move setup to a slower V8 tier.
-    classifyTweens(this);
+    // Initialize the tweens in a module function, more constructor code can move setup to a slower V8 tier.
+    initTweens(this, iterationDuration);
     /** @type {Number} */
-    this._delay = iterationDelay;
+    this._delay = iterationDelay || 0;
     // NOTE: I'm keeping delay values separated from offsets in timelines because delays can override previous tweens and it could be confusing to debug a timeline with overridden tweens and no associated visible delays.
     // this._delay = parent ? 0 : iterationDelay;
     // this._offset += parent ? iterationDelay : 0;
     /** @type {Number} */
-    this.iterationDuration = iterationDuration;
+    this._iterationDuration = iterationDuration;
 
     if (!this._autoplay && shouldTriggerRender) this.onRender(this);
-  }
-
-  /**
-   * @param  {Number} newDuration
-   * @param  {Boolean} [isParentStretch]
-   * @return {this}
-   */
-  stretch(newDuration, isParentStretch) {
-    const currentDuration = this.duration;
-    if (currentDuration === helpers.normalizeTime(newDuration)) return this;
-    const timeScale = newDuration / currentDuration;
-    // NOTE: Find a better way to handle the stretch of an animation after stretch = 0
-    helpers.forEachChildren(this, (/** @type {Tween} */tween) => {
-      // Rounding is necessary here to minimize floating point errors
-      tween._updateDuration = helpers.normalizeTime(tween._updateDuration * timeScale);
-      tween._changeDuration = helpers.normalizeTime(tween._changeDuration * timeScale);
-      tween._currentTime *= timeScale;
-      tween._startTime *= timeScale;
-      tween._keyStart *= timeScale;
-      tween._keyEnd *= timeScale;
-    });
-    return super.stretch(newDuration, isParentStretch);
   }
 
   /**
    * @return {this}
    */
   refresh() {
-    helpers.forEachChildren(this, (/** @type {Tween} */tween) => {
-      const toFunc = tween._toFunc;
-      const fromFunc = tween._fromFunc;
-      // Treat noop as a literal start value so only a real _fromFunc runs again.
-      const hasFromFunc = fromFunc && fromFunc !== consts.noop;
-      if (toFunc || hasFromFunc) {
-        // Set NaN so the tween writes its new values at the next render.
-        tween._currentTime = NaN;
-        if (hasFromFunc) {
-          const { t, n, u, d } = values.decomposeRawValue(fromFunc());
-          let number = n;
-          if (u !== tween._unit && tween.target[consts.isDomSymbol]) {
-            number = units.convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true);
-          }
-          tween._fromNumbers = helpers.cloneArray(d);
-          tween._fromNumber = number;
-        } else if (toFunc) {
-          // When only toFunc exists, get from value from target
-          const { d, n } = values.decomposeRawValue(values.getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType));
-          tween._fromNumbers = helpers.cloneArray(d);
-          tween._fromNumber = n;
-        }
-        if (toFunc) {
-          const computedToValue = toFunc();
-          const toValue = helpers.isObj(computedToValue) && !helpers.isUnd(computedToValue.to) ? computedToValue.to : computedToValue;
-          if (helpers.isArr(toValue)) {
-            const { t, n, u, o, d } = values.decomposeRawValue(toValue[0]);
-            let number = n;
-            if (u !== tween._unit && tween.target[consts.isDomSymbol]) {
-              number = units.convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true);
-            }
-            tween._fromNumbers = helpers.cloneArray(d);
-            tween._fromNumber = o ? values.getRelativeValue(tween._fromNumber, number, o) : number;
-            values.decomposeRawValue(toValue[1]);
-          } else {
-            values.decomposeRawValue(toValue);
-          }
-          const { d, s, o, n } = values.decomposedOriginalValue;
-          tween._toNumbers = helpers.cloneArray(d);
-          tween._strings = helpers.cloneArray(s);
-          // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
-          tween._toNumber = o ? values.getRelativeValue(tween._fromNumber, n, o) : n;
-        }
-      }
-    });
-    // This forces setter animations to render once
-    if (this.duration === consts.minValue) this.restart();
+    refreshTweens(this);
+    // Compose the timeline again so its later children start from the new values.
+    if (this.parent) /** @type {Timeline} */(this.parent).refreshTakeovers();
+    return this;
+  }
+
+  /**
+   * @param  {Number} newDuration
+   * @return {this}
+   */
+  stretch(newDuration) {
+    // Update the timeline of a child that stretches alone, a stretched timeline updates itself after its children.
+    if (!helpers.isUnd(stretchAnimation(this, helpers.normalizeTime(helpers.toMs(newDuration)))) && this.parent) /** @type {Timeline} */(this.parent).updateDurationAndTakeovers();
     return this;
   }
 
@@ -763,3 +781,5 @@ const animate = (targets, parameters) => {
 
 exports.JSAnimation = JSAnimation;
 exports.animate = animate;
+exports.refreshTweens = refreshTweens;
+exports.stretchAnimation = stretchAnimation;

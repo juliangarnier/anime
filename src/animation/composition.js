@@ -47,15 +47,14 @@ import {
 
 /**
  * @param  {Tween} tween
- * @return {Tween} The first keyframe of the property of the tween in its animation
+ * @return {Tween} The first keyframe that plays the property of the tween in its animation, a muted keyframe does not play
  */
 export const getFirstKeyframe = tween => {
-  let prevKeyframe = tween._prev;
-  while (prevKeyframe && prevKeyframe.target === tween.target && prevKeyframe.property === tween.property) {
-    tween = prevKeyframe;
-    prevKeyframe = tween._prev;
+  let firstKeyframe = tween;
+  for (let keyframe = tween._prev; keyframe && keyframe.target === tween.target && keyframe.property === tween.property; keyframe = keyframe._prev) {
+    if (keyframe._composition !== compositionTypes.muted) firstKeyframe = keyframe;
   }
-  return tween;
+  return firstKeyframe;
 }
 
 /**
@@ -88,7 +87,7 @@ export const getPreviousSibling = (target, property, animation, tweenStartTime) 
   const sibling = lookups[property];
   const timeline = animation.parent;
   if (!sibling || !timeline || sibling.parent.parent !== timeline) return sibling;
-  return lookups[property] = /** @type {Timeline} */(timeline).getPreviousSibling(sibling, animation, tweenStartTime);
+  return lookups[property] = /** @type {Timeline} */(timeline).getSiblingAtCut(sibling, animation, tweenStartTime);
 }
 
 /**
@@ -142,14 +141,14 @@ export const composeTween = (tween, tweenStartTime = tween._startTime) => {
 
       } else if (timeline && timeline === prevAnimation.parent) {
 
-        /** @type {Timeline} */(timeline).composeTween(tween, prevSibling, tweenStartTime);
+        /** @type {Timeline} */(timeline).addTakeover(tween, prevSibling, tweenStartTime);
 
       } else {
 
         // Replace for good a previous tween outside a common timeline, if it can still play when the new one is created.
         const previous = prevAnimation.parent || prevAnimation;
-        const previousEndTime = previous._offset + (previous._delay + previous.duration) / previous._speed;
-        if (round(previousEndTime - (timeline || animation)._offset, 12) > 0) {
+        const previousEndTime = previous._offset + (previous._delay + previous._duration) / previous._speed;
+        if (round(previousEndTime - (timeline || animation)._offset, 7) > 0) {
           overrideTween(prevSibling);
           if (!hasRenderingTweens(previous)) previous.cancel();
         }
@@ -171,7 +170,7 @@ export const composeTween = (tween, tweenStartTime = tween._startTime) => {
 /**
  * @param  {Tween} tween
  */
-export const removeTweenSliblings = tween => {
+export const removeTweenSiblings = tween => {
   const tweenComposition = tween._composition;
   if (tweenComposition === compositionTypes.replace) {
     const tweenProperty = tween.property;
@@ -200,8 +199,8 @@ const removeTargetsFromJSAnimation = (targetsSet, animation, propertyName) => {
       if (!propertyName || sanitizePropertyName(propertyName, tweenTarget, tweenType) === tweenName) {
         // Removes the tween from the selected animation
         removeChild(animation, tween);
-        // Detach the tween from its siblings to make sure blended tweens are correctlly removed
-        removeTweenSliblings(tween);
+        // Detach the tween from its siblings to make sure blended tweens are correctly removed
+        removeTweenSiblings(tween);
         tweensMatchesTargets = true;
       }
     }
@@ -221,31 +220,29 @@ export const removeTargetsFromRenderable = (targets, renderable, propertyName) =
   const parent = /** @type {Renderable|typeof engine} **/(renderable ? renderable : engine);
   let removeMatches;
   if (parent._hasChildren) {
-    let iterationDuration = 0;
+    let duration = 0, hasRemoved = false;
     forEachChildren(parent, (/** @type {Renderable} */child) => {
       if (!child._hasChildren) {
         removeMatches = removeTargetsFromJSAnimation(targetsSet, /** @type {JSAnimation} */(child), propertyName);
+        if (removeMatches) hasRemoved = true;
         // Remove the child from its parent if no tweens and no children left after the removal
         if (removeMatches && !child._head) {
           child.cancel();
           removeChild(parent, child);
-        } else {
-          // Calculate the new iterationDuration value to handle onComplete with last child in render()
-          const childTLOffset = child._offset + child._delay;
-          const childDur = childTLOffset + child.duration;
-          if (childDur > iterationDuration) {
-            iterationDuration = childDur;
-          }
+          return;
         }
       } else if (child._head) {
         removeTargetsFromRenderable(targetsSet, child, propertyName);
       } else {
         child._hasChildren = false;
       }
+      const end = child._offset + child._delay + child._duration;
+      if (end > duration) duration = end;
     }, true);
-    // Update iterationDuration value to handle onComplete with last child in render()
-    if (!isUnd(/** @type {Renderable} */(parent).iterationDuration)) {
-      /** @type {Renderable} */(parent).iterationDuration = iterationDuration;
+    // Update the durations of a timeline to handle onComplete with last child in render()
+    if (!isUnd(/** @type {Renderable} */(parent)._iterationDuration)) {
+      const timeline = /** @type {Timeline} */(parent);
+      hasRemoved ? timeline.updateDurationAndTakeovers(duration) : timeline.updateDuration(duration);
     }
   } else {
     removeMatches = removeTargetsFromJSAnimation(
@@ -253,6 +250,7 @@ export const removeTargetsFromRenderable = (targets, renderable, propertyName) =
       /** @type {JSAnimation} */(parent),
       propertyName
     );
+    if (removeMatches && /** @type {Renderable} */(parent).parent) /** @type {Renderable} */(parent).parent.updateDurationAndTakeovers();
   }
   if (removeMatches && !parent._head) {
     parent._hasChildren = false;

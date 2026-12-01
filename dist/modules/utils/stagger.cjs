@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -67,6 +67,7 @@ const staggerFactory = (val, params = {}) => {
   let values$1 = [];
   let maxValue = 0;
   let cachedOffset;
+  let timelineOffset;
   let jitterSamples = null;
   const from = params.from;
   const reversed = params.reversed;
@@ -87,9 +88,8 @@ const staggerFactory = (val, params = {}) => {
   const useProp = params.use;
   const val1 = isRange ? helpers.parseNumber(val[0]) : helpers.parseNumber(val);
   const val2 = isRange ? helpers.parseNumber(val[1]) : 0;
-  const timelineRangeOffset = isRange && val1 > val2 ? val1 - val2 : 0;
   const unitMatch = consts.unitsExecRgx.exec((isRange ? val[1] : val) + consts.emptyString);
-  const start = params.start || 0 + (isRange ? val1 : 0);
+  const start = params.start || 0;
   const seed = params.seed;
   const hasSeed = !helpers.isUnd(seed) && seed !== false;
   const rng = hasSeed ? random.createSeededRandom(seed === true ? 0 : /** @type {Number} */(seed)) : random.random;
@@ -257,7 +257,12 @@ const staggerFactory = (val, params = {}) => {
     }
     const spacing = isRange ? (val2 - val1) / maxValue : val1;
     if (helpers.isUnd(cachedOffset)) {
-      cachedOffset = tl ? position.parseTimelinePosition(tl, helpers.isUnd(params.start) ? tl.iterationDuration + timelineRangeOffset : start) : /** @type {Number} */(start);
+      // Add the timeline position after the rounding, so a stagger after the end of a timeline starts at that end.
+      const fromTimeline = tl && !helpers.isNum(params.start);
+      timelineOffset = fromTimeline ? position.parseTimelinePosition(tl, params.start) : 0;
+      cachedOffset = fromTimeline ? 0 : /** @type {Number} */(start);
+      // A range adds its first value to the start, a missing start included.
+      if (isRange) cachedOffset += val1;
     }
     /** @type {String|Number} */
     let output = cachedOffset + ((spacing * helpers.round(values$1[staggerIndex], 2)) || 0);
@@ -266,6 +271,10 @@ const staggerFactory = (val, params = {}) => {
       const jitterMagnitude = jitterStart + (jitterEnd - jitterStart) * progress;
       output = /** @type {Number} */(output) + jitterSamples[staggerIndex] * jitterMagnitude;
     }
+    // Round to 7 decimals, so .02 plus 2 times .05 gives .12 and not 0.12000000000000001.
+    output = helpers.round(/** @type {Number} */(output), 7);
+    // Add in ms, so .02 s plus .1 s gives 120 ms like 20 ms plus 100 ms.
+    if (timelineOffset) output = helpers.fromMs(timelineOffset + helpers.toMs(output));
     if (params.modifier) output = params.modifier(/** @type {Number} */(output));
     if (unitMatch) output = `${output}${unitMatch[2]}`;
     return output;

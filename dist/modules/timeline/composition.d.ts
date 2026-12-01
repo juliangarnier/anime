@@ -1,10 +1,10 @@
 export function updateTimelineTakeovers(timeline: Timeline, time: number): void;
-export function sampleAnimation(animation: JSAnimation, newAnimation: JSAnimation, time: number): void;
-export function restoreSampledAnimation(): void;
+export function getCutTime(animation: JSAnimation, tweenStartTime: number): number;
+export function sampleTween(tween: Tween, time: number, isSampled?: boolean): Tween;
 export function removeTimelineTakeover(tween: Tween): void;
-export function getPreviousTimelineSibling(sibling: Tween, animation: JSAnimation, tweenStartTime: number): Tween;
-export function composeTimelineTween(tween: Tween, prevSibling: Tween, tweenStartTime: number): void;
-export function renderChangedOwners(muteCallbacks: number): number;
+export function getPreviousTimelineSibling(sibling: Tween, cutTime: number): Tween;
+export function addTimelineTakeover(tween: Tween, prevSibling: Tween, tweenStartTime: number): void;
+export function renderChangedOwners(timeline: Timeline, muteCallbacks: number): number;
 export function rebuildTimelineTakeovers(timeline: Timeline): void;
 export type Takeover = {
     time: number;

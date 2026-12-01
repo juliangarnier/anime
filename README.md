@@ -158,13 +158,15 @@ Then, execute the following scripts with `npm run <script>`.
 | script | action |
 | ------ | ------ |
 | `dev` | Watches for changes in `src/**/*.js`, builds the ESM and CJS modules to `dist/modules/` and creates type declarations next to them |
-| `dev:test` | Runs `dev` and `test:browser` concurrently |
 | `build` | Builds the ESM and CJS modules to `dist/modules/`, the ESM and UMD bundles to `dist/bundles/`, and creates type declarations in `dist/modules/` |
-| `test` | Builds, then runs the type checks, the Node and browser test suites, and a browser performance comparison |
+| `test` | Builds, then runs the type checks and the Node and browser test suites |
 | `test:browser` | Starts a local server and runs all browser-related tests |
 | `test:headless` | Runs the browser test suite in headless Chrome and reports pass / fail |
 | `test:node` | Starts Node-related tests |
 | `typecheck` | Checks the types of the source, the tests and the examples |
-| `open:examples` | Starts a local server to browse the examples locally |
+| `open:examples` | Serves the examples with an index of all pages. They run `dist/modules/`, so run `dev` beside it |
+| `open:examples:editor` | Serves the examples with the Anime.js editor |
+| `open:playground` | Serves the test playground pages with an index of all pages, run `dev` beside it |
+| `open:playground:editor` | Serves the test playground pages with the Anime.js editor |
 
 © [Julian Garnier](http://juliangarnier.com) | [MIT License](LICENSE.md)

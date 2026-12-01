@@ -45,6 +45,8 @@ export const convertValueUnit = (el, currentNumber, currentUnit, unit, type, for
       const parentEl = (parentNode && (parentNode !== doc)) ? parentNode : doc.body;
       parentEl.appendChild(tempEl);
       const elStyle = tempEl.style;
+      // Measure the unit alone: the display, padding, border, size limits and flex sizing of the element would change the width
+      elStyle.cssText += 'display:block;padding:0;border:0;min-width:0;max-width:none;flex:none;';
       elStyle.width = baseline + currentUnit;
       const currentUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
       elStyle.width = baseline + unit;

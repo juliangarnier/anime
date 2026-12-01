@@ -1,17 +1,18 @@
 /**
  * Anime.js - events - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
 import { noop, doc, isDomSymbol, win, relativeValuesExecRgx } from '../core/consts.js';
-import { globals, makeTweakable, scope } from '../core/globals.js';
-import { isUnd, addChild, forEachChildren, round, isStr, isObj, isNum, removeChild, clamp, isFnc, lerp } from '../core/helpers.js';
+import { makeTweakable, scope } from '../core/globals.js';
+import { isUnd, addChild, forEachChildren, round, isStr, isObj, isNum, removeChild, clamp, isFnc, fromMs } from '../core/helpers.js';
 import { parseTargets } from '../core/targets.js';
 import { setValue, getRelativeValue, decomposeRawValue } from '../core/values.js';
 import { convertValueUnit } from '../core/units.js';
 import { Timer } from '../timer/timer.js';
+import { engine } from '../engine/engine.js';
 import { get, set } from '../utils/target.js';
 import { sync } from '../utils/time.js';
 import { damp } from '../utils/number.js';
@@ -106,6 +107,11 @@ class ScrollContainer {
     /** @type {Number} */
     this.prevScrollY = 0;
     /** @type {Number} */
+    this.prevScrollTime = 0;
+    // Keep the ms between the last two scroll samples, so the velocity and the sync smoothing measure the same step.
+    /** @type {Number} */
+    this.scrollDeltaTime = 0;
+    /** @type {Number} */
     this.scrollWidth = 0;
     /** @type {Number} */
     this.scrollHeight = 0;
@@ -118,19 +124,20 @@ class ScrollContainer {
     /** @type {Timer} */
     this.scrollTicker = new Timer({
       autoplay: false,
-      onBegin: () => this.dataTimer.resume(),
       onUpdate: () => {
         const backwards = this.backwardX || this.backwardY;
         forEachChildren(this, (/** @type {ScrollObserver} */child) => child.handleScroll(), backwards);
-      },
-      onComplete: () => this.dataTimer.pause()
+      }
     }).init();
     /** @type {Timer} */
     this.dataTimer = new Timer({
       autoplay: false,
-      frameRate: 30,
-      onUpdate: (/** @type {Timer} */self) => {
-        const dt = self.deltaTime;
+      onUpdate: () => {
+        const time = engine._currentTime;
+        // Measure one engine frame after a pause, the scroll moved during that frame only
+        this.scrollDeltaTime = this.prevScrollTime ? time - this.prevScrollTime : engine._deltaTime;
+        const dt = fromMs(this.scrollDeltaTime);
+        this.prevScrollTime = time;
         const px = this.prevScrollX;
         const py = this.prevScrollY;
         const nx = this.scrollX;
@@ -147,7 +154,7 @@ class ScrollContainer {
     /** @type {Timer} */
     this.resizeTicker = new Timer({
       autoplay: false,
-      duration: 250 * globals.timeScale,
+      duration: fromMs(250),
       onComplete: () => {
         this.updateWindowBounds();
         this.refreshScrollObservers();
@@ -157,11 +164,10 @@ class ScrollContainer {
     /** @type {Timer} */
     this.wakeTicker = new Timer({
       autoplay: false,
-      duration: 500 * globals.timeScale,
-      onBegin: () => {
-        this.scrollTicker.resume();
-      },
+      duration: fromMs(500),
       onComplete: () => {
+        this.prevScrollTime = 0;
+        this.dataTimer.pause();
         this.scrollTicker.pause();
       }
     }).init();
@@ -235,6 +241,10 @@ class ScrollContainer {
 
   handleScroll() {
     this.updateScrollCoords();
+    // Resume the timers before the engine ticks so the observers update on the first frame of a scroll
+    // Resume the data timer first so the observers read an up to date direction and velocity
+    this.dataTimer.resume();
+    this.scrollTicker.resume();
     this.wakeTicker.restart();
   }
 
@@ -829,8 +839,8 @@ class ScrollObserver {
         if (/** @type {Number} */(syncSmooth) < 1) {
           const step = 0.0001;
           const snap = lp < p && p === 1 ? step : lp > p && !p ? -step : 0;
-          const deltaTime = container.scrollTicker.deltaTime / globals.timeScale;
-          p = round(damp(lp, p, deltaTime, lerp(.006, .134, /** @type {Number} */(syncSmooth))) + snap, 6);
+          // Scale the damping time from 2500ms at 0 to 11ms at 1 on a log scale, so .99 barely smooths and .1 catches up over seconds
+          p = round(damp(lp, p, container.scrollDeltaTime, .004 * 227 ** /** @type {Number} */(syncSmooth)) + snap, 6);
         }
       } else if (syncEase) {
         p = syncEase(p);

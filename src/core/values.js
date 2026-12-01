@@ -10,7 +10,9 @@ import {
   proxyTargetSymbol,
   cssVarPrefix,
   cssVariableMatchRgx,
+  keywordTestRgx,
   emptyString,
+  noOriginalValueSymbol,
 } from './consts.js';
 
 import {
@@ -36,6 +38,10 @@ import {
 import {
   convertColorStringValuesToRgbaArray,
 } from './colors.js';
+
+import {
+  convertValueUnit,
+} from './units.js';
 
 /**
 * @import {
@@ -153,7 +159,8 @@ const getCSSValue = (target, propName, inlineValueStore) => {
   if (inlineStyles && inlineValueStore) {
     inlineValueStore.value = inlineStyles;
   }
-  const value = inlineStyles || getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
+  // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
+  const value = inlineStyles && (inlineStyles === 'auto' || !keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
   return value === 'auto' ? '0' : value;
 }
 
@@ -165,6 +172,8 @@ const getCSSValue = (target, propName, inlineValueStore) => {
  * @return {String|Number}
  */
 export const getOriginalAnimatableValue = (target, propName, tweenType, inlineValueStore) => {
+  // Clear the store first so its value is the inline value of this read, or none.
+  if (inlineValueStore) inlineValueStore.value = noOriginalValueSymbol;
   const type = !isUnd(tweenType) ? tweenType : getTweenType(target, propName);
   const adapterProp = resolveAdapterEntry(target, propName);
   if (adapterProp) {
@@ -254,6 +263,18 @@ export const decomposeRawValue = rawValue => {
   decomposedOriginalValue.d = numbers;
   decomposedOriginalValue.s = strings;
   return decomposedOriginalValue;
+}
+
+/**
+ * Reads the start value of a tween again, for a refresh or for a timeline that composes the tween again.
+ * @param {Tween} tween
+ * @param {String|Number} value
+ */
+export const setFromValue = (tween, value) => {
+  const { t, n, u, d } = decomposeRawValue(value);
+  // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
+  if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(d[i]) ? 0 : d[i]);
+  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
 }
 
 /**

@@ -3,7 +3,7 @@ export type ScrambleTextTween = {
     from: number;
     to: number;
     duration: number;
-    delay: number;
+    delay?: number;
     ease: string;
     modifier: (v: number) => string;
 };

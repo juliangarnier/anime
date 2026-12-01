@@ -1,12 +1,12 @@
 /**
  * Anime.js - utils - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
 import { unitsExecRgx, emptyString } from '../core/consts.js';
-import { isUnd, parseNumber, isFnc, isNum, abs, floor, round, isArr, sqrt, isStr } from '../core/helpers.js';
+import { isUnd, parseNumber, isFnc, isNum, abs, floor, round, fromMs, toMs, isArr, sqrt, isStr } from '../core/helpers.js';
 import { parseEase } from '../easings/eases/parser.js';
 import { parseTimelinePosition } from '../timeline/position.js';
 import { getOriginalAnimatableValue } from '../core/values.js';
@@ -65,6 +65,7 @@ const staggerFactory = (val, params = {}) => {
   let values = [];
   let maxValue = 0;
   let cachedOffset;
+  let timelineOffset;
   let jitterSamples = null;
   const from = params.from;
   const reversed = params.reversed;
@@ -85,9 +86,8 @@ const staggerFactory = (val, params = {}) => {
   const useProp = params.use;
   const val1 = isRange ? parseNumber(val[0]) : parseNumber(val);
   const val2 = isRange ? parseNumber(val[1]) : 0;
-  const timelineRangeOffset = isRange && val1 > val2 ? val1 - val2 : 0;
   const unitMatch = unitsExecRgx.exec((isRange ? val[1] : val) + emptyString);
-  const start = params.start || 0 + (isRange ? val1 : 0);
+  const start = params.start || 0;
   const seed = params.seed;
   const hasSeed = !isUnd(seed) && seed !== false;
   const rng = hasSeed ? createSeededRandom(seed === true ? 0 : /** @type {Number} */(seed)) : random;
@@ -255,7 +255,12 @@ const staggerFactory = (val, params = {}) => {
     }
     const spacing = isRange ? (val2 - val1) / maxValue : val1;
     if (isUnd(cachedOffset)) {
-      cachedOffset = tl ? parseTimelinePosition(tl, isUnd(params.start) ? tl.iterationDuration + timelineRangeOffset : start) : /** @type {Number} */(start);
+      // Add the timeline position after the rounding, so a stagger after the end of a timeline starts at that end.
+      const fromTimeline = tl && !isNum(params.start);
+      timelineOffset = fromTimeline ? parseTimelinePosition(tl, params.start) : 0;
+      cachedOffset = fromTimeline ? 0 : /** @type {Number} */(start);
+      // A range adds its first value to the start, a missing start included.
+      if (isRange) cachedOffset += val1;
     }
     /** @type {String|Number} */
     let output = cachedOffset + ((spacing * round(values[staggerIndex], 2)) || 0);
@@ -264,6 +269,10 @@ const staggerFactory = (val, params = {}) => {
       const jitterMagnitude = jitterStart + (jitterEnd - jitterStart) * progress;
       output = /** @type {Number} */(output) + jitterSamples[staggerIndex] * jitterMagnitude;
     }
+    // Round to 7 decimals, so .02 plus 2 times .05 gives .12 and not 0.12000000000000001.
+    output = round(/** @type {Number} */(output), 7);
+    // Add in ms, so .02 s plus .1 s gives 120 ms like 20 ms plus 100 ms.
+    if (timelineOffset) output = fromMs(timelineOffset + toMs(output));
     if (params.modifier) output = params.modifier(/** @type {Number} */(output));
     if (unitMatch) output = `${output}${unitMatch[2]}`;
     return output;

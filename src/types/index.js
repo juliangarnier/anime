@@ -254,7 +254,7 @@ export {}
  * @property {Number} _startTime
  * @property {Number} _changeDuration
  * @property {tweenTypes} _tweenType
- * @property {((target: Target, value: Number, tween: Tween) => void) | null} _setter
+ * @property {((target: Target, value: Number, tween: Tween, muteCallbacks: Number) => void) | null} _setter
  * @property {valueTypes} _valueType
  * @property {Number} _composition
  * @property {Number} _isOverridden

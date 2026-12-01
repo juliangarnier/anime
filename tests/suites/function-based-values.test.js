@@ -667,4 +667,15 @@ suite('Decomposition values', () => {
       cleanup(animations);
     }
   });
+
+  test('Runs a function-based delay before the function-based to of the same property', () => {
+    const calls = [];
+    const animation = animate({ x: 0 }, { x: {
+      to: () => { calls.push('to'); return 100; },
+      delay: () => { calls.push('delay'); return 0; },
+    }, autoplay: false });
+    expect(calls).to.deep.equal(['delay', 'to']);
+    animation.cancel();
+  });
+
 });

@@ -1293,4 +1293,21 @@ suite('Three.js adapter', () => {
     expect(readOrigin(meshNone)).to.deep.equal([5, 10, 15]);
   });
 
+  test('Enumerates and writes the instances of a BatchedMesh from a second three module copy', async () => {
+    // Load another copy of three, its objects fail instanceof against the classes of this module.
+    // @ts-expect-error - a query string loads a second copy of three
+    const foreignThree = await import('../../node_modules/three/build/three.core.js?copy');
+    const mesh = new foreignThree.BatchedMesh(4, 100, 300, new foreignThree.MeshBasicMaterial());
+    const geometry = mesh.addGeometry(new foreignThree.BoxGeometry(1, 1, 1));
+    mesh.addInstance(geometry);
+    mesh.addInstance(geometry);
+    const instances = getInstances(mesh);
+    expect(instances.length).to.equal(2);
+    utils.set(instances[1], { x: 4 });
+    commitChanges(mesh);
+    const m = new Matrix4();
+    mesh.getMatrixAt(1, m);
+    expect(m.elements[12]).to.equal(4);
+  });
+
 });

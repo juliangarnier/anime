@@ -2,7 +2,7 @@ export function getFirstKeyframe(tween: Tween): Tween;
 export function overrideTween(tween: Tween): void;
 export function getPreviousSibling(target: Target, property: string, animation: JSAnimation, tweenStartTime: number): Tween;
 export function composeTween(tween: Tween, tweenStartTime?: number): void;
-export function removeTweenSliblings(tween: Tween): void;
+export function removeTweenSiblings(tween: Tween): void;
 export function removeTargetsFromRenderable(targets: TargetsArray | Set<any>, renderable?: Renderable, propertyName?: string): void;
 import type { Tween } from '../types/index.js';
 import type { Target } from '../types/index.js';

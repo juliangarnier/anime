@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -47,6 +47,8 @@ const convertValueUnit = (el, currentNumber, currentUnit, unit, type, force = fa
       const parentEl = (parentNode && (parentNode !== consts.doc)) ? parentNode : consts.doc.body;
       parentEl.appendChild(tempEl);
       const elStyle = tempEl.style;
+      // Measure the unit alone: the display, padding, border, size limits and flex sizing of the element would change the width
+      elStyle.cssText += 'display:block;padding:0;border:0;min-width:0;max-width:none;flex:none;';
       elStyle.width = baseline + currentUnit;
       const currentUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
       elStyle.width = baseline + unit;

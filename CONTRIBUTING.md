@@ -26,9 +26,9 @@ Before opening a PR, follow these steps to properly build and test the project:
 2. Clone your fork to your computer.
 3. Install the NPM dependencies with `npm i`.
 4. Modify or add `.js` files in `/src`, with valid JSDoc annotations.
-5. Run `npm run dev-types` to build the `anime.esm.js` and `index.d.ts` files by watching changes in `/src`.
+5. Run `npm run dev` to build `/dist/modules` and its type declarations by watching changes in `/src`.
 6. Add the necessary tests to the relevant file in `/test/suites/`.
-7. Run `npm run test-browser` to make sure you haven't broken anything and all tests are passing.
+7. Run `npm test` to make sure you haven't broken anything and all tests are passing.
 8. Create a pull request on the **[`dev`](https://github.com/juliangarnier/anime/tree/dev)** branch.
 
 ## Consider supporting this project via GitHub Sponsors

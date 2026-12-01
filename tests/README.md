@@ -24,11 +24,11 @@ Use Node.js 22.12 or newer, install the project dependencies with `npm ci`, and 
 npm test
 ```
 
-`npm run test:all` does the same thing. The command builds fresh modules, bundles, and declarations, then runs source types, test/playground types, example types, benchmark-tool tests, pipeline and scheduling against source and built modules, consumer types with and without strict mode, Node/V8 tests, all browser tests, and the performance comparison against Anime.js 4.5.0.
+The command builds fresh modules, bundles, and declarations, then runs source types, test/playground types, example types, benchmark-tool tests, the dev script test, pipeline and scheduling against source and built modules, consumer types with and without strict mode, Node/V8 tests, and all browser tests. The performance comparison against Anime.js 4.5.0 is not part of it, as its result depends on the speed of the machine: run it with `npm run test:perf`.
 
-Checks run in sequence so they do not compete with the benchmark for CPU time. A failed check does not hide later results. The summary and exit code report all failures. If the build or declaration generation fails, checks that need those files are blocked; stale build output is not tested.
+Checks run in sequence. A failed check does not hide later results. The summary and exit code report all failures. If the build or declaration generation fails, checks that need those files are blocked; stale build output is not tested.
 
-V8 optimization status depends on the Node version. The legacy Node suite leaves its render optimization probe skipped; browser comparisons measure rendering performance. The full runner reports any build, type, or behavior failure instead of treating it as a performance result.
+V8 optimization status depends on the Node version. The legacy Node suite leaves its render optimization probe skipped; browser comparisons measure rendering performance. The full runner reports any build, type, or behavior failure.
 
 The v5 behavior and type suites run against this checkout. **Every benchmark runs against both selected versions and checks their output.** The v5-specific tests are not used as a v4.5 contract: for example, v5 deliberately changes completion promise results.
 

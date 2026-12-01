@@ -1,5 +1,7 @@
-import { waapi, animate, createTimer, utils, engine } from 'animejs';
-import { getInstances } from 'animejs/adapters/three';
+// The 4.5.0 page marks its html element to run this benchmark on the 4.5.0 release.
+const isRelease450 = document.documentElement.dataset.anime === '4.5.0';
+const { waapi, animate, createTimer, utils, engine } = isRelease450 ? await import('animejs-4.5.0') : await import('animejs');
+const { getInstances } = isRelease450 ? await import('animejs-4.5.0/adapters/three') : await import('animejs/adapters/three');
 
 import {
   Object3D,
@@ -673,7 +675,8 @@ function onResize() {
 $configItems.forEach($item => $item.onchange = onConfigItemChange);
 $countRange.oninput = onRangeInput;
 $restartButton.onclick = restartActiveDemo;
-window.onload = onLoad;
+// Start at once, the imports above finish after the load event of the window.
+onLoad();
 window.onresize = onResize;
 
 
@@ -714,7 +717,7 @@ function updateFpsMeter(fps) {
 }
 
 function updateAverageFpsMeter(fps) {
-  if (!activateAverage) return;
+  if (averageFPS === null) return;
   $avg.value = averageFPS.toFixed(2);
 }
 

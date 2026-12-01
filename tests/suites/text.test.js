@@ -51,6 +51,34 @@ suite('Text', () => {
     expect(split.chars.length).to.equal(0);
   });
 
+  test('Split lines keeps the space next to a <br> that does not break the line', resolve => {
+    const $text = document.createElement('p');
+    $text.style.width = '1000px';
+    $text.innerHTML = 'Animation <br style="display: none">engine';
+    document.body.appendChild($text);
+    splitText($text, { lines: true, words: false }).addEffect(split => {
+      expect(split.lines.length).to.equal(1);
+      expect(split.lines[0].textContent.trim()).to.equal('Animation engine');
+      split.revert();
+      $text.remove();
+      resolve();
+    });
+  });
+
+  test('Split lines removes the spaces next to a <br> that breaks the line', resolve => {
+    const $text = document.createElement('p');
+    $text.style.width = '1000px';
+    $text.innerHTML = 'Animation <br>engine';
+    document.body.appendChild($text);
+    splitText($text, { lines: true, words: false }).addEffect(split => {
+      expect(split.lines.length).to.equal(2);
+      expect(split.lines.map($line => $line.textContent)).to.deep.equal(['Animation', 'engine']);
+      split.revert();
+      $text.remove();
+      resolve();
+    });
+  });
+
   test('Split words and chars', () => {
     const split = splitText('#split-text p', { chars: true });
     expect(split.lines.length).to.equal(0);
@@ -561,6 +589,50 @@ suite('Text', () => {
     tl.seek(tl.duration);
     expect($el.innerHTML).to.equal('Hello');
     resolve();
+  });
+
+  test('scrambleText starts after the delay of its animation', () => {
+    const $el = document.querySelector('#scramble-text');
+    const tl = createTimeline({ autoplay: false })
+      .add($el, { innerHTML: scrambleText({ text: 'BYE', duration: 100, override: false }), delay: 300 }, 0);
+    expect(tl.duration).to.equal(400);
+    tl.revert();
+  });
+
+  test('scrambleText with a delay reads the previous scramble at the start of its tween', () => {
+    const $el = document.querySelector('#scramble-text');
+    $el.textContent = '............';
+    const tl = createTimeline({ autoplay: false })
+      .add($el, { innerHTML: scrambleText({ text: 'HELLO WORLD!', duration: 1000, override: false, chars: '#', seed: 1 }) })
+      .add($el, { innerHTML: scrambleText({ text: 'BYE', delay: 300, duration: 500, override: false, chars: '#', seed: 2 }) }, 500);
+    tl.seek(790);
+    expect($el.innerHTML).to.equal('HELLO WO####');
+    tl.seek(800);
+    expect($el.innerHTML).to.equal('HELLO WO####');
+    tl.seek(tl.duration);
+    expect($el.innerHTML).to.equal('BYE');
+    tl.revert();
+  });
+
+  test('Starts the scramble of each target after its own delay', () => {
+    const $texts = [0, 1, 2].map(() => {
+      const $text = document.createElement('p');
+      $text.textContent = '....';
+      document.body.appendChild($text);
+      return $text;
+    });
+    const animation = animate($texts, {
+      innerHTML: scrambleText({ text: 'BYE', duration: 100, override: false, chars: '#' }),
+      delay: (_, i) => i * 100,
+      ease: 'linear',
+      autoplay: false,
+    });
+    animation.seek(50);
+    expect($texts.map($text => $text.innerHTML)).to.deep.equal(['####', '....', '....']);
+    animation.seek(150);
+    expect($texts.map($text => $text.innerHTML)).to.deep.equal(['BYE', '####', '....']);
+    animation.revert();
+    $texts.forEach($text => $text.remove());
   });
 
 });

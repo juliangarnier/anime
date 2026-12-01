@@ -3,7 +3,7 @@ import {
   createTimeline,
   stagger,
   utils,
-} from '../../dist/modules/index.js';
+} from 'animejs';
 
 function generateLines(numberOfLines) {
   const svgWidth = 1100;
@@ -51,6 +51,7 @@ document.body.innerHTML += svgLines;
 document.body.innerHTML += svgCircles;
 
 createTimeline({
+  id: 'Line drawing loop',
   // playbackEase: 'out(4)',
   loop: 0,
   defaults: {
@@ -60,6 +61,7 @@ createTimeline({
   }
 })
 .add(svg.createDrawable('.line-v'), {
+  id: 'Line drawing vertical lines',
   // strokeWidth: [0, 20, 20, 20, 0],
   draw: [
     '.5 .5',
@@ -69,6 +71,7 @@ createTimeline({
   stroke: '#FF4B4B',
 }, stagger([0, 8000], { start: 0, from: 'first' }))
 .add(svg.createDrawable('.circle'), {
+  id: 'Line drawing circles',
   draw: [
     () => { const v = utils.random(-1, -.5, 2); return `${v} ${v}`},
     () => `${utils.random(0, .25, 2)} ${utils.random(.5, .75, 2)}`,

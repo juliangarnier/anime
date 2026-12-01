@@ -1,4 +1,4 @@
-import { createTimeline, stagger, utils } from '../../dist/modules/index.js';
+import { createTimeline, stagger, utils } from 'animejs';
 
 const totalColors = 14;
 const totalDots = 1000;
@@ -15,14 +15,16 @@ for (let i = 0; i < totalDots; i++) {
 const dots = document.querySelectorAll('.dot');
 
 utils.set(dots, {
+  id: 'Stagger dots scatter',
   x: () => utils.random(0, w - 16),
   y: () => utils.random(0, h - 16),
   rotate: () => utils.random(-180, 180),
   scale: () => utils.random(.2, 2, 3),
 });
 
-createTimeline({ composition: false })
+createTimeline({ id: 'Stagger dots grid', composition: false })
   .add(dots, {
+    id: 'Stagger dots pulse',
     scale: [{ from: '-=1', to: '+=2' }],
     rotate: [{ from: '-=180', to: '+=180' }],
     background: [{ from: '#FFF' }],

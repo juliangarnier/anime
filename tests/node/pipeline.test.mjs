@@ -9,6 +9,9 @@ const { animate, createTimeline, engine, spring } = await import(pathToFileURL(r
 const { additive } = await import(pathToFileURL(root + '/animation/additive.js'));
 const { registerAdapter } = await import(pathToFileURL(root + '/adapters/index.js'));
 const { composeComplexValue } = await import(pathToFileURL(root + '/core/values.js'));
+const { render } = await import(pathToFileURL(root + '/core/render.js'));
+const { tickModes } = await import(pathToFileURL(root + '/core/consts.js'));
+const { sampleTween } = await import(pathToFileURL(root + '/timeline/composition.js'));
 engine.useDefaultMainLoop = false;
 engine.reqId = 1;
 
@@ -54,13 +57,13 @@ test('Preserves replacement siblings when cancelling a blend', () => {
   }
 });
 
-test('Holds the delayed replacement handoff in both seek directions', () => {
+test('Keeps the first animation in play during the delay of its replacement in both seek directions', () => {
   for (const scale of [1, .001]) {
     const target = { x: 0 };
     const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
       .add(target, { x: 100, duration: 1000 * scale })
       .add(target, { x: 200, duration: 500 * scale, delay: 300 * scale }, 500 * scale);
-    for (const [time, value] of [[400, 40], [600, 50], [900, 80], [600, 50], [1300, 200], [650, 50], [400, 40]]) {
+    for (const [time, value] of [[400, 40], [600, 60], [900, 104], [600, 60], [1300, 200], [650, 65], [400, 40]]) {
       timeline.seek(time * scale);
       assert.ok(Math.abs(target.x - value) < 1e-10, `time=${time}, value=${target.x}`);
     }
@@ -219,18 +222,30 @@ test('Combines independent blends and removes cancelled contributions', () => {
   }
 });
 
-test('Renders the next keyframe when a stretched loop lands a float step past its start', () => {
+test('Gives a delayed child its properties at its timeline time after onBeforeUpdate', () => {
+  const target = { x: 0 };
+  const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+  .add(target, { x: 100, duration: 1000 }, 0)
+  .add(target, { x: 0, duration: 1000, delay: 300, onBeforeUpdate: () => {} }, 200);
+  try {
+    // The second child starts at 500, so at 600 it plays from 50 at 10 percent.
+    timeline.seek(600);
+    assert.equal(target.x, 45);
+  } finally { timeline.cancel(); }
+});
+
+test('Renders the next keyframe when a stretched loop seeks to its start', () => {
   const target = { x: 0 };
   const animation = animate(target, { x: [{ to: 24, duration: 100, delay: 50 }, { to: 77, duration: 50, delay: 50 }, { to: 70, duration: 75, delay: 25 }], ease: 'linear', loop: 1, alternate: true, autoplay: false });
   animation.stretch(1000);
   animation.seek(100);
   animation.seek(250);
-  assert.equal(animation._iterationTime, 250.00000000000003);
+  assert.equal(animation._iterationTime, 250);
   assert.ok(Math.abs(target.x - 24) < 1e-10, `value=${target.x}`);
   animation.cancel();
 });
 
-test('Keeps the timer class when _currentTime becomes decimal in a fresh process', () => {
+test('Keeps the timer class when its time fields become decimal in a fresh process', () => {
   // A fresh process runs the first field generalization, a long lived one already converged on doubles.
   const script = `const { createTimer, animate, Timer } = await import(${JSON.stringify(pathToFileURL(root + '/index.js').href)});
     const pairs = [
@@ -238,7 +253,7 @@ test('Keeps the timer class when _currentTime becomes decimal in a fresh process
       [createTimer({ duration: 1000, autoplay: false }), createTimer({ duration: 1000, autoplay: false })],
       [animate({ x: 0 }, { x: 100, duration: 1000, autoplay: false }), animate({ x: 0 }, { x: 100, duration: 1000, autoplay: false })],
     ];
-    console.log(pairs.map(([changed, fresh]) => (changed._currentTime = 12.5, %HaveSameMap(changed, fresh))).join(' '));`;
+    console.log(pairs.map(([changed, fresh]) => (changed._currentTime = changed._iterationTime = changed._deltaTime = changed._skippedTime = 12.5, %HaveSameMap(changed, fresh))).join(' '));`;
   const result = spawnSync(process.execPath, ['--allow-natives-syntax', '--input-type=module', '-e', script], { encoding: 'utf8' });
   assert.equal(result.stdout.trim(), 'true true true', result.stderr);
 });
@@ -324,6 +339,60 @@ test('Renders simple tweens through the short walk with the same values as the g
   }
 });
 
+test('Takes the start value of a later child at the exact start of a loop of an earlier child', () => {
+  const target = { x: 0 };
+  // The second loop of the first child starts at 116.7, where 116.7 / 116.7 gives 0.9999999999999999 after the subtractions of the cut.
+  const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+    .add(target, { x: 100, duration: 100, loop: 1, loopDelay: 16.7 }, 0)
+    .add(target, { x: 50, duration: 1000, delay: -100 });
+  timeline.seek(116.7);
+  assert.equal(target.x, 0);
+  timeline.cancel();
+});
+
+test('Samples the property of a tween of a timeline child with the same value as a render of the child', () => {
+  const eases = ['linear', 'inQuad', 'outQuad', 'inOutSine', 'outBack', 'inOutExpo'];
+  for (let seed = 1; seed <= 300; seed++) {
+    let state = seed;
+    const rand = n => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) % n);
+    // Use times with decimals, the end of a loop then differs from a whole count of iterations by a floating point step.
+    const key = values => ({ to: values[rand(values.length)], duration: (20 + rand(200)) / 7, delay: rand(60) / 3, ease: eases[rand(eases.length)] });
+    const keyframes = values => rand(2) ? key(values) : [key(values), key(values), key(values)];
+    const target = { x: 0, width: '0px', color: '#000', points: '0 0 0 0' };
+    const timeline = createTimeline({ autoplay: false }).add(target, {
+      x: keyframes([-100, 50, 100]),
+      width: keyframes(['10px', '55.5px', '100px']),
+      color: keyframes(['#F00', 'rgba(0, 255, 100, .5)', '#00F']),
+      points: keyframes(['10 20 30 40', '-5 0.5 100 3']),
+      loop: rand(3) === 0 ? 1 + rand(3) : 0, loopDelay: rand(2) * 3.3, alternate: rand(2) === 0, reversed: rand(3) === 0,
+      playbackEase: rand(3) === 0 ? 'inOutSine' : undefined, playbackRate: [1, .5, 2][rand(3)],
+      modifier: rand(3) === 0 ? v => Math.round(v * 10) / 10 : undefined,
+    }, rand(200));
+    const animation = timeline._head;
+    // Read the value of the keyframe that a render selects for the property of each tween.
+    const values = () => {
+      const out = [];
+      const time = animation._iterationTime;
+      for (let tween = animation._head; tween; tween = tween._next) {
+        for (let keyframe = animation._head; keyframe; keyframe = keyframe._next) {
+          if (keyframe.property === tween.property && time >= keyframe._keyStart && time < keyframe._keyEnd) out.push(keyframe._value);
+        }
+      }
+      return out;
+    };
+    const end = animation._offset + (animation._delay + animation.duration) / animation._speed;
+    for (let i = 0; i < 12; i++) {
+      const time = i ? rand(Math.ceil(timeline.duration) + 200) - 100 + rand(1000) / 1000 : end;
+      const sampled = [];
+      for (let tween = animation._head; tween; tween = tween._next) sampled.push(sampleTween(tween, time)._value);
+      // A time before the start of the child reads the value at its start.
+      render(animation, Math.max((time - animation._offset) * animation._speed - animation._delay, 0), 1, 1, tickModes.FORCE);
+      assert.deepEqual(sampled, values(), `seed ${seed}, time ${time}`);
+    }
+    timeline.cancel();
+  }
+});
+
 test('Leaves keyframes, blends and linked siblings on the general loop', () => {
   const target = { x: 0, y: 0 };
   const keyframes = animate(target, { x: [{ to: 50 }, { to: 100 }], duration: 100, autoplay: false });
@@ -336,6 +405,9 @@ test('Leaves keyframes, blends and linked siblings on the general loop', () => {
   assert.equal(timeline._head._hasSimpleTweens, true);
   timeline.seek(50);
   assert.equal(target.x, 75);
+  // Clear it at the add, before the cursor gives the property away, so a timeline page never calls the short walk for a child that loses a property.
+  timeline.add(target, { x: 0, duration: 100 });
+  assert.equal(timeline._head._hasSimpleTweens, false, 'a later child that takes the property clears it at add');
   timeline.cancel();
   engine._lastTickTime = 100;
   const first = animate(target, { x: 100, y: 100, duration: 1000, autoplay: false });
@@ -364,7 +436,7 @@ test('Calls a shared spring ease only for tweens that render', () => {
     .add(target, { a: 100, b: 100, ease: spring({ bounce: .2, duration: 400, onComplete: () => completes++ }) })
     .add(target, { a: -100, b: -100, duration: 1000, ease: 'linear' }, 100);
   for (let time = 0; time <= timeline.duration; time += 16) timeline.seek(time);
-  assert.equal(completes, 0, 'the later child truncates both tweens before the spring settles');
+  assert.equal(completes, 0, 'the later child takes both properties before the spring settles');
   timeline.cancel();
 });
 

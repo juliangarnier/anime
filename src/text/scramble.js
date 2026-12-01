@@ -3,11 +3,9 @@ import {
 } from '../utils/random.js';
 
 import {
-  globals,
-} from '../core/globals.js';
-
-import {
   round,
+  toMs,
+  fromMs,
 } from '../core/helpers.js';
 
 import {
@@ -30,7 +28,7 @@ import {
  * @property {Number} from
  * @property {Number} to
  * @property {Number} duration
- * @property {Number} delay
+ * @property {Number} [delay]
  * @property {String} ease
  * @property {(v: Number) => String} modifier
  */
@@ -91,8 +89,8 @@ export const scrambleText = (params = {}) => {
   const seed = params.seed || 0;
   const override = params.override !== undefined ? params.override : true;
   const revealRate = params.revealRate || 60;
-  const interval = 1000 * globals.timeScale / revealRate;
-  const settleDuration = params.settleDuration || 300 * globals.timeScale;
+  const interval = 1000 / revealRate;
+  const settleDuration = toMs(params.settleDuration) || 300;
   const settleRate = params.settleRate || 30;
   const durationParam = params.duration;
   const revealDelayParam = params.revealDelay;
@@ -103,9 +101,9 @@ export const scrambleText = (params = {}) => {
     const rawChars = typeof charsParam === 'function' ? charsParam(target, index, targets) : (charsParam || 'a-zA-Z0-9!%#_');
     const characters = expandCharRanges(charSets[rawChars] || rawChars);
     const totalChars = characters.length - 1;
-    const duration = typeof durationParam === 'function' ? durationParam(target, index, targets) : durationParam;
-    const revealDelay = typeof revealDelayParam === 'function' ? revealDelayParam(target, index, targets) : (revealDelayParam || 0);
-    const delay = typeof delayParam === 'function' ? delayParam(target, index, targets) : (delayParam || 0);
+    const duration = toMs(typeof durationParam === 'function' ? durationParam(target, index, targets) : durationParam);
+    const revealDelay = toMs(typeof revealDelayParam === 'function' ? revealDelayParam(target, index, targets) : (revealDelayParam || 0));
+    const delay = typeof delayParam === 'function' ? delayParam(target, index, targets) : delayParam;
     const rng = seed ? createSeededRandom(seed) : createSeededRandom();
     if (!originalTexts.has(target)) originalTexts.set(target, target.textContent);
     const startingText = prevTween ? prevTween._value : target.textContent;
@@ -126,7 +124,7 @@ export const scrambleText = (params = {}) => {
     const animLength = override === '' ? endLength : Math.max(startLength, endLength);
     // Compute total duration from interval spacing and settle time, or use the explicit duration
     const animDuration = duration > 0 ? duration : (animLength - 1) * interval + settleDuration;
-    const computedDuration = round((animDuration + revealDelay) / globals.timeScale, 0) * globals.timeScale;
+    const computedDuration = round(animDuration + revealDelay, 0);
     const revealDelayRatio = revealDelay > 0 ? round(revealDelay / computedDuration, 12) : 0;
     // Auto-resolve reveal direction: shrinking text reveals from right, growing from left
     const resolvedFrom = fromParam === undefined || fromParam === 'auto' ? (endLength < startLength ? 'right' : 'left') : fromParam;
@@ -158,7 +156,7 @@ export const scrambleText = (params = {}) => {
     const settleSpacing = round((1 - settleRatio) / animLength, 12);
     const cursorZone = cursorLen * settleSpacing;
     // stepRatio controls how often scramble characters refresh (based on settleRate)
-    const stepRatio = round(1000 * globals.timeScale / (settleRate * computedDuration), 12);
+    const stepRatio = round(1000 / (settleRate * computedDuration), 12);
     // Pre-compute per-character start and settle times
     const charStarts = new Float32Array(animLength);
     const charEnds = new Float32Array(animLength);
@@ -221,7 +219,7 @@ export const scrambleText = (params = {}) => {
     return {
       from: 0,
       to: 1,
-      duration: computedDuration,
+      duration: fromMs(computedDuration),
       delay: delay,
       ease: 'linear',
       modifier: (v) => {

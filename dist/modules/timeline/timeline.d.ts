@@ -20,6 +20,8 @@ export class Timeline extends Timer {
     _takeovers: Array<Takeover>;
     /** @type {Number} */
     _takeoverIndex: number;
+    /** @type {Array<Tween>} */
+    _changedOwners: Array<Tween>;
     /**
      * @overload
      * @param {TargetsParam} a1
@@ -92,62 +94,18 @@ export class Timeline extends Timer {
     remove(targets: TargetsParam, propertyName?: string): this;
     /**
      * @param  {Number} newDuration
-     * @param  {Boolean} [isParentStretch]
      * @return {this}
      */
-    stretch(newDuration: number, isParentStretch?: boolean): this;
-    /**
-     * @internal
-     * @param {Number} time
-     * @param {Number} muteCallbacks
-     * @param {Number} internalRender
-     * @param {tickModes} tickMode
-     * @param {Number} previousIteration The iteration of the timeline before its own render
-     */
-    renderChildren(time: number, muteCallbacks: number, internalRender: number, tickMode: tickModes, previousIteration: number): void;
-    /**
-     * @internal
-     * @param {Number} time
-     */
-    updateTakeovers(time: number): void;
-    /**
-     * @internal
-     * @param  {Tween} sibling
-     * @param  {JSAnimation} animation
-     * @param  {Number} tweenStartTime
-     * @return {Tween}
-     */
-    getPreviousSibling(sibling: Tween, animation: JSAnimation, tweenStartTime: number): Tween;
-    /**
-     * @internal
-     * @param {JSAnimation} child
-     * @param {JSAnimation} newChild
-     * @param {Number} time
-     */
-    sampleChild(child: JSAnimation, newChild: JSAnimation, time: number): void;
-    /**
-     * @internal
-     * @param {Tween} tween
-     * @param {Tween} prevSibling
-     * @param {Number} tweenStartTime
-     */
-    composeTween(tween: Tween, prevSibling: Tween, tweenStartTime: number): void;
-    /**
-     * @internal
-     * @param {Tween} tween
-     */
-    removeTakeover(tween: Tween): void;
-    /** @internal */
-    rebuildTakeovers(): void;
-    /**
-     * Updates the duration and the takeovers after a child stretches alone.
-     * @internal
-     */
-    updateStretchedChild(): void;
+    stretch(newDuration: number): this;
     /**
      * @return {this}
      */
     refresh(): this;
+    /**
+     * @param  {Boolean} [softReset]
+     * @return {this}
+     */
+    reset(softReset?: boolean): this;
     /**
      * @param {Boolean} [render] Pass false to restore the values without rendering the timeline at 0
      * @return {this}
@@ -160,6 +118,7 @@ import type { Tickable } from '../types/index.js';
 import type { DefaultsParams } from '../types/index.js';
 import type { Callback } from '../types/index.js';
 import type { Takeover } from './composition.js';
+import type { Tween } from '../types/index.js';
 import type { TargetsParam } from '../types/index.js';
 import type { AnimationParams } from '../types/index.js';
 import type { TimelinePosition } from '../types/index.js';
@@ -170,6 +129,5 @@ import type { TimelineSyncTarget } from '../types/index.js';
 import type { TimelineSyncParams } from '../types/index.js';
 import type { TimelineCallParams } from '../types/index.js';
 import { tickModes } from '../core/consts.js';
-import type { Tween } from '../types/index.js';
 import { JSAnimation } from '../animation/animation.js';
 import type { TimelineParams } from '../types/index.js';

@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -88,7 +88,9 @@ const noOriginalValueSymbol = Symbol();
 
 // Numbers
 
-const minValue = 1e-11;
+const minValue = 1e-7;
+// Half the step of the rounding of times to 7 decimals.
+const timeTolerance = 5e-8;
 const maxValue = 1e12;
 const K = 1e3;
 const maxFps = 240;
@@ -151,6 +153,7 @@ const unitsExecRgx = /^([-+]?\d*\.?\d+(?:e[-+]?\d+)?)([a-z]+|%)$/i;
 const lowerCaseRgx = /([a-z])([A-Z])/g;
 const relativeValuesExecRgx = /(\*=|\+=|-=)/;
 const cssVariableMatchRgx = /var\(\s*(--[\w-]+)(?:\s*,\s*([^)]+))?\s*\)/;
+const keywordTestRgx = /^[a-z]+$/i;
 
 exports.K = K;
 exports.colorFunctionExecRgx = colorFunctionExecRgx;
@@ -166,6 +169,7 @@ exports.hexTestRgx = hexTestRgx;
 exports.isBrowser = isBrowser;
 exports.isDomSymbol = isDomSymbol;
 exports.isSvgSymbol = isSvgSymbol;
+exports.keywordTestRgx = keywordTestRgx;
 exports.lookupsOwnerSymbol = lookupsOwnerSymbol;
 exports.lowerCaseRgx = lowerCaseRgx;
 exports.maxFps = maxFps;
@@ -180,6 +184,7 @@ exports.relativeValuesExecRgx = relativeValuesExecRgx;
 exports.replaceLookupsSymbol = replaceLookupsSymbol;
 exports.shortTransforms = shortTransforms;
 exports.tickModes = tickModes;
+exports.timeTolerance = timeTolerance;
 exports.transformsFragmentStrings = transformsFragmentStrings;
 exports.transformsSymbol = transformsSymbol;
 exports.tweenTypes = tweenTypes;

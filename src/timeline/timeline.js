@@ -4,6 +4,8 @@ import {
 
 import {
   minValue,
+  timeTolerance,
+  maxValue,
   tickModes,
   compositionTypes,
   noop,
@@ -18,10 +20,13 @@ import {
   isStr,
   addChild,
   forEachChildren,
-  now,
-  round,
+  abs,
   mergeObjects,
+  fromMs,
+  toMs,
+  roundTime,
   normalizeTime,
+  min,
 } from '../core/helpers.js';
 
 import {
@@ -41,7 +46,13 @@ import {
 } from '../core/styles.js';
 
 import {
+  engine,
+} from '../engine/engine.js';
+
+import {
   Timer,
+  stretchTimer,
+  resetTimerProperties,
 } from '../timer/timer.js';
 
 import {
@@ -50,6 +61,8 @@ import {
 
 import {
   JSAnimation,
+  stretchAnimation,
+  refreshTweens,
 } from '../animation/animation.js';
 
 import {
@@ -64,12 +77,12 @@ import {
 import {
   updateTimelineTakeovers,
   renderChangedOwners,
-  composeTimelineTween,
+  addTimelineTakeover,
   getPreviousTimelineSibling,
   removeTimelineTakeover,
   rebuildTimelineTakeovers,
-  sampleAnimation,
-  restoreSampledAnimation,
+  sampleTween,
+  getCutTime,
 } from './composition.js';
 
 /**
@@ -105,6 +118,30 @@ import {
 */
 
 /**
+ * Renders the from value of a tween that owns its property first, so it shows before the timeline reaches it.
+ * @param {Timer} child
+ */
+const renderFromValue = child => {
+  for (let tween = /** @type {JSAnimation} */(child)._head; tween; tween = tween._next) {
+    if (tween._fromFunc && !tween._isOverridden && tween._keyStart === -Infinity) {
+      render(child, 0, 1, 0, tickModes.FORCE);
+      break;
+    }
+  }
+}
+
+/**
+ * Seeks a timer from the tween of its currentTime with the mute of the render, a write of the property always calls its callbacks.
+ * @param {Timer} timer
+ * @param {Number} time
+ * @param {Tween} _
+ * @param {Number} muteCallbacks
+ */
+const seekTimerTarget = (timer, time, _, muteCallbacks) => {
+  timer.seek(time, muteCallbacks);
+}
+
+/**
  * @overload
  * @param  {TimerParams} childParams
  * @param  {Timeline} tl
@@ -128,24 +165,27 @@ import {
  * @param  {TargetsArray} [allTargets]
  */
 function addTlChild(childParams, tl, timePosition, targets, index, allTargets) {
-  const isSetter = isNum(childParams.duration) && /** @type {Number} */(childParams.duration) <= minValue;
+  const isSetter = isNum(childParams.duration) && toMs(/** @type {Number} */(childParams.duration)) <= minValue;
   // Offset the tl position with -minValue for 0 duration animations or .set() calls in order to align their end value with the defined position
-  const adjustedPosition = isSetter ? timePosition - minValue : timePosition;
+  // Place a call or a set before the start on the start, the playhead never goes before it.
+  const adjustedPosition = isSetter ? Math.max(timePosition, 0) - minValue : timePosition;
   const tlChild = targets ?
     new JSAnimation(targets,/** @type {AnimationParams} */(childParams), tl, adjustedPosition, false, index, allTargets) :
     new Timer(/** @type {TimerParams} */(childParams), tl, adjustedPosition);
-  restoreSampledAnimation();
+  // Set the setter before the first render, a child that targets a timer, like a synced child, then seeks it with the mute of each render.
+  // Test the parameters first, so a child without currentTime or keyframes in them walks no tween.
+  if ('currentTime' in childParams || 'keyframes' in childParams) forEachChildren(tlChild, (/** @type {Tween} */tween) => { if (tween.property === 'currentTime' && tween.target instanceof Timer) tween._setter = seekTimerTarget; });
+  // Keep the zero length of a call or a set, the Timer constructor stores it and an animation replaces it with minValue.
+  if (tlChild._iterationDuration <= minValue) tlChild._iterationDuration = 0;
   if (tl.composition) tlChild.init(true);
-  // Render the from value of a tween that owns its property first, so it shows before the timeline reaches it.
-  for (let tween = targets ? /** @type {JSAnimation} */(tlChild)._head : null; tween; tween = tween._next) {
-    if (tween._fromFunc && !tween._isOverridden && tween._keyStart === -Infinity) {
-      render(tlChild, 0, 1, 0, tickModes.FORCE);
-      break;
-    }
-  }
+  // Hold the clock at the start at most, init leaves a child with a negative delay past its start without a render.
+  tlChild._currentTime = min(tlChild._currentTime, 0);
+  renderFromValue(tlChild);
+  // Reset the child after the render of its from value, a later add does not reset the timeline.
+  resetTimerProperties(tlChild, false, !!tl._reversed);
   // TODO: Might be better to insert at a position relative to startTime?
   addChild(tl, tlChild);
-  updateTimelineDuration(tl, Math.max(tl.iterationDuration, tlChild._offset + tlChild._delay + tlChild.duration));
+  updateTimelineDuration(tl, Math.max(tl._iterationDuration, tlChild._offset + tlChild._delay + tlChild._duration));
   return tlChild;
 }
 
@@ -175,9 +215,9 @@ function addTlAnimation(tl, targets, childParams, position, added) {
   if (staggeredPosition) {
     const parsedTargetsArray = parseTargets(targets);
     // Store initial duration before adding new children that will change the duration
-    const tlDuration = tl.duration;
+    const tlDuration = tl._duration;
     // Store initial _iterationDuration before adding new children that will change the duration
-    const tlIterationDuration = tl.iterationDuration;
+    const tlIterationDuration = tl._iterationDuration;
     // Store the original id in order to add specific indexes to the new animations ids
     const id = childParams.id;
     let i = 0;
@@ -187,8 +227,8 @@ function addTlAnimation(tl, targets, childParams, position, added) {
       // Create a new parameter object for each staggered children
       const staggeredChildParams = { ...childParams };
       // Reset the duration of the timeline iteration before each stagger to prevent wrong start value calculation
-      tl.duration = tlDuration;
-      tl.iterationDuration = tlIterationDuration;
+      tl._duration = tlDuration;
+      tl._iterationDuration = tlIterationDuration;
       if (!isUnd(id)) staggeredChildParams.id = id + '-' + i;
       const staggeredTimePosition = parseTimelinePosition(tl, staggeredPosition(target, i, parsedTargetsArray, null, tl));
       const child = addTlChild(
@@ -233,11 +273,13 @@ function syncChild(tl, child, position, muted, id, added) {
   if (isUnd(child) || child && isUnd(child.pause)) return;
   muted = tl.muted || setValue(muted, tl.defaults.muted);
   if (!muted) child.pause();
-  const duration = +(/** @type {globalThis.Animation} */(child).effect ? /** @type {globalThis.Animation} */(child).effect.getTiming().duration : /** @type {Tickable} */(child).duration);
+  const effect = /** @type {globalThis.Animation} */(child).effect;
+  // A native Animation reads its currentTime in ms, an Anime.js child in the time unit like its duration.
+  const time = effect ? +effect.getTiming().duration : /** @type {Tickable} */(child).duration;
   // Forces WAAPI Animation to persist; otherwise, they will stop syncing on finish.
   if (!muted && !isUnd(/** @type {WAAPIAnimation} */(child).persist)) /** @type {WAAPIAnimation} */(child).persist = true;
   tl._hasChildren = true;
-  initAfterAdd(tl, addTlAnimation(tl, child, { id, muted, currentTime: [0, duration], duration, delay: 0, ease: 'linear', playbackEase: 'linear' }, position, added));
+  initAfterAdd(tl, addTlAnimation(tl, child, { id, muted, currentTime: [0, time], duration: effect ? fromMs(time) : time, delay: 0, ease: 'linear', playbackEase: 'linear' }, position, added));
 }
 
 /**
@@ -252,6 +294,11 @@ function addTlTimer(tl, parameters, position) {
   initAfterAdd(tl, child);
   return child;
 }
+
+/**
+ * @param {Timer} child
+ */
+const clearBegan = child => { child.began = false; };
 
 let TLId = 0;
 
@@ -270,7 +317,7 @@ export class Timeline extends Timer {
     /** @type {String|Number} */
     this.id = !isUnd(parameters.id) ? parameters.id : TLId;
     /** @type {Number} */
-    this.duration = 0; // TL duration starts at 0 and grows when adding children
+    this._duration = 0; // TL duration starts at 0 and grows when adding children
     /** @type {Record<String, Number>} */
     this.labels = Object.create(null);
     const defaultsParams = parameters.defaults;
@@ -288,8 +335,11 @@ export class Timeline extends Timer {
     this._takeovers = [];
     /** @type {Number} */
     this._takeoverIndex = 0;
+    // Keep the tweens that took a property in the current frame on the timeline, a synced timeline renders during the render of its parent.
+    /** @type {Array<Tween>} */
+    this._changedOwners = [];
     /** @type {Number} */
-    this.iterationDuration = 0;
+    this._iterationDuration = 0;
   }
 
   /**
@@ -384,7 +434,7 @@ export class Timeline extends Timer {
    */
   set(targets, parameters, position) {
     if (isUnd(parameters)) return this;
-    parameters.duration = minValue;
+    parameters.duration = 0;
     parameters.composition = compositionTypes.replace;
     return this.add(targets, parameters, position);
   }
@@ -423,7 +473,7 @@ export class Timeline extends Timer {
     if (isUnd(labelName) || labelName && !isStr(labelName)) return this;
     const editor = globals.editor;
     if (editor && editor.addTimelineLabel) position = editor.addTimelineLabel(labelName, position, this);
-    this.labels[labelName] = parseTimelinePosition(this, position);
+    this.labels[labelName] = fromMs(parseTimelinePosition(this, position));
     return this;
   }
 
@@ -434,26 +484,29 @@ export class Timeline extends Timer {
    */
   remove(targets, propertyName) {
     removeTargetsFromRenderable(parseTargets(targets), this, propertyName);
-    // Rebuild the takeovers when the removal can change which child owns a shared property.
-    // A rebuild on every removal made remove 2.3 times slower on 1,000 children.
-    if (this._takeovers.length) rebuildTimelineTakeovers(this);
     return this;
   }
 
   /**
    * @param  {Number} newDuration
-   * @param  {Boolean} [isParentStretch]
    * @return {this}
    */
-  stretch(newDuration, isParentStretch) {
-    const currentDuration = this.duration;
-    if (currentDuration === normalizeTime(newDuration)) return this;
-    const timeScale = newDuration / currentDuration;
+  stretch(newDuration) {
+    const timeScale = newDuration > 0 && stretchTimer(this, normalizeTime(toMs(newDuration)));
+    if (!timeScale) return this;
     const labels = this.labels;
-    forEachChildren(this, (/** @type {JSAnimation} */child) => child.stretch(child.duration * timeScale, true));
-    for (let labelName in labels) labels[labelName] *= timeScale;
-    for (let i = 0, takeovers = this._takeovers, l = takeovers.length; i < l; i++) takeovers[i].time *= timeScale;
-    return super.stretch(newDuration, isParentStretch);
+    // Stretch the children in ms, a duration in the time unit would round trip through toMs.
+    forEachChildren(this, (/** @type {JSAnimation} */child) => {
+      // Scale the position of a child of a stretched timeline, a timer that stretches alone keeps its start.
+      // Place the child from its scaled end, so its rounded duration ends it on the scaled end of the timeline.
+      const end = roundTime((child._offset + child._delay + child._duration) * timeScale);
+      // Keep a call or a set at the zero length it was created with.
+      stretchAnimation(child, child._iterationDuration ? child._duration * timeScale : minValue);
+      child._offset = end - child._delay - child._duration;
+    });
+    for (let labelName in labels) labels[labelName] = fromMs(roundTime(labels[labelName] * globals.timeScale * timeScale));
+    for (let i = 0, takeovers = this._takeovers, l = takeovers.length; i < l; i++) takeovers[i].time = roundTime(takeovers[i].time * timeScale);
+    return this;
   }
 
   // The core reaches the timeline code through these methods so an import of animate alone leaves it out.
@@ -469,33 +522,29 @@ export class Timeline extends Timer {
   renderChildren(time, muteCallbacks, internalRender, tickMode, previousIteration) {
     const tlIsRunningBackwards = this.backwards;
     const tlChildrenTime = internalRender ? time : this._iterationTime;
-    const tlChildrenTickTime = now();
 
     let tlChildrenHasRendered = 0;
-    let tlChildrenHaveCompleted = true;
 
     // If the timeline has looped forward, we need to manually triggers children skipped callbacks
     if (!internalRender && this._currentIteration !== previousIteration) {
-      const tlIterationDuration = this.iterationDuration;
+      const tlIterationDuration = this._iterationDuration;
+      const isTurn = !!(this._alternate && (this._currentIteration - previousIteration) & 1);
+      // Render with the direction of the iteration that the timeline left, a turn changed it.
+      const wasRunningBackwards = this.backwards = isTurn !== tlIsRunningBackwards;
       forEachChildren(this, (/** @type {JSAnimation} */child) => {
-        if (!tlIsRunningBackwards) {
-          // Force a render to trigger the callbacks and write the end values if the child has not completed on loop
-          if (!child.completed && !child.backwards && child._currentTime < child.iterationDuration) {
-            render(child, tlIterationDuration, muteCallbacks, 0, tickModes.FORCE);
-          }
-          // Reset their began and completed flags to allow retrigering callbacks on the next iteration
-          child.began = false;
-          child.completed = false;
-        } else {
-          const childDuration = child.duration;
-          const childStartTime = child._offset + child._delay;
-          const childEndTime = childStartTime + childDuration;
-          // Triggers the onComplete callback on reverse for children on the edges of the timeline
-          if (!muteCallbacks && childDuration <= minValue && (!childStartTime || childEndTime === tlIterationDuration)) {
-            child.onComplete(child);
-          }
+        const isSetter = child._duration <= minValue;
+        const childEndTime = child._offset + child._delay + child._duration;
+        // Render past the edge a child that the playhead did not pass, so a long frame runs its callbacks and writes its end values.
+        // Render only a call or a set on the way back, an animation runs no callback backwards.
+        if (child.completed === wasRunningBackwards && (isSetter || !wasRunningBackwards)) {
+          render(child, wasRunningBackwards ? -maxValue : maxValue, muteCallbacks, 0, tickModes.FORCE);
         }
-      });
+        const isOnTurnEdge = isTurn && isSetter && (wasRunningBackwards ? childEndTime <= 0 : childEndTime >= tlIterationDuration);
+        // Start the child past its end when the next iteration enters backwards, so its callbacks run again.
+        // A call on the edge of a turn already ran, so it starts on the side it does not run from.
+        child.began = child.completed = isOnTurnEdge ? !tlIsRunningBackwards : tlIsRunningBackwards;
+      }, wasRunningBackwards);
+      this.backwards = tlIsRunningBackwards;
       if (!muteCallbacks) this.onLoop(this);
     }
 
@@ -507,22 +556,31 @@ export class Timeline extends Timer {
     let child = /** @type {JSAnimation} */(tlIsRunningBackwards ? this._tail : this._head);
     while (child) {
       const next = /** @type {JSAnimation} */(tlIsRunningBackwards ? child._prev : child._next);
-      const childTime = round((tlChildrenTime - child._offset) * child._speed, 12); // Rounding is needed when using seconds
-      const childTickMode = child._fps < this._fps ? child.requestTick(tlChildrenTickTime) : tickMode;
+      const childLocalTime = (tlChildrenTime - child._offset) * child._speed - child._delay;
+      // Read a time within timeTolerance of the end of a started child, or of its start, as that bound, its floating point error must not decide a start or an end.
+      const childTime = childLocalTime > 0 && abs(childLocalTime - child._duration) < timeTolerance ? child._duration : abs(childLocalTime) < timeTolerance ? 0 : childLocalTime;
+      // Keep a forced render forced, so the frameRate of a child does not skip a reset.
+      // Limit a child during an engine frame only, at the time of that frame, so a seek from outside a frame always renders it.
+      const childTickMode = child._fps < this._fps && tickMode !== tickModes.FORCE && engine._ticking ? child.requestTick(engine._currentTime, engine._deltaTime) : tickMode;
       // Update the owners again after a callback of a child that seeks the timeline or another child.
       if (this._takeoverIndex !== tlTakeoverIndex) updateTimelineTakeovers(this, tlChildrenTime);
       tlChildrenHasRendered += render(child, childTime, muteCallbacks, internalRender, childTickMode);
-      if (!child.completed) tlChildrenHaveCompleted = false;
       child = next;
     }
 
-    tlChildrenHasRendered += renderChangedOwners(muteCallbacks);
+    tlChildrenHasRendered += renderChangedOwners(this, muteCallbacks);
 
 
     // Renders on timeline are triggered by its children so it needs to be set after rendering the children
     if (!muteCallbacks && tlChildrenHasRendered) this.onRender(this);
-    // Triggers the timeline onComplete() once all chindren all completed and the current time has reached the end
-    if ((tlChildrenHaveCompleted || tlIsRunningBackwards) && this._currentTime >= this.duration) {
+    // Clear began after the children, render keeps it for them on a move back to the start.
+    if (time <= 0) {
+      this.began = false;
+      // Begin a child that plays at the start again on the next move forward, like a child at 0.
+      forEachChildren(this, clearBegan);
+    }
+    // Triggers the timeline onComplete() once the current time has reached the end
+    if (this._currentTime >= this._duration) {
       // Make sure the paused flag is false in case it has been skipped in the render function
       this.paused = true;
       if (!this.completed) {
@@ -550,18 +608,22 @@ export class Timeline extends Timer {
    * @param  {Number} tweenStartTime
    * @return {Tween}
    */
-  getPreviousSibling(sibling, animation, tweenStartTime) {
-    return getPreviousTimelineSibling(sibling, animation, tweenStartTime);
+  getSiblingAtCut(sibling, animation, tweenStartTime) {
+    return getPreviousTimelineSibling(sibling, getCutTime(animation, tweenStartTime));
   }
 
   /**
    * @internal
-   * @param {JSAnimation} child
-   * @param {JSAnimation} newChild
-   * @param {Number} time
+   * @param  {Tween} sibling
+   * @param  {JSAnimation} animation
+   * @param  {Number} tweenStartTime
+   * @param  {Number} [sampledTime] The time of the last sample of the sibling
+   * @return {Number} The time of the timeline at which the sibling is sampled
    */
-  sampleChild(child, newChild, time) {
-    sampleAnimation(child, newChild, time);
+  sampleAtCut(sibling, animation, tweenStartTime, sampledTime) {
+    const cutTime = getCutTime(animation, tweenStartTime);
+    if (cutTime !== sampledTime) sampleTween(sibling, cutTime);
+    return cutTime;
   }
 
   /**
@@ -570,8 +632,8 @@ export class Timeline extends Timer {
    * @param {Tween} prevSibling
    * @param {Number} tweenStartTime
    */
-  composeTween(tween, prevSibling, tweenStartTime) {
-    composeTimelineTween(tween, prevSibling, tweenStartTime);
+  addTakeover(tween, prevSibling, tweenStartTime) {
+    addTimelineTakeover(tween, prevSibling, tweenStartTime);
   }
 
   /**
@@ -582,18 +644,45 @@ export class Timeline extends Timer {
     removeTimelineTakeover(tween);
   }
 
-  /** @internal */
+  /**
+   * Composes the children again after a revival, a removal or a stretch, each one can change the owner of a property.
+   * @internal
+   */
   rebuildTakeovers() {
+    // Hold each child at its end at most, so its next render passes the timer gate and writes the tweens that it owns again.
+    forEachChildren(this, (/** @type {Timer} */child) => { child._currentTime = min(child._currentTime, child._duration); });
     rebuildTimelineTakeovers(this);
+    // Show the from value of a child before its start again, a revert can restore the value of its target.
+    forEachChildren(this, (/** @type {Timer} */child) => { if (child._currentTime < 0) renderFromValue(child); });
   }
 
   /**
-   * Updates the duration and the takeovers after a child stretches alone.
+   * Composes the children again after a refresh, no property changes its owner, so a child that rests renders no new value.
    * @internal
    */
-  updateStretchedChild() {
-    updateTimelineDuration(this);
-    rebuildTimelineTakeovers(this);
+  refreshTakeovers() {
+    // Compose again so a tween takes its start value from the tween before it instead of the target.
+    if (this._takeovers.length) rebuildTimelineTakeovers(this);
+  }
+
+  /**
+   * @internal
+   * @param {Number} duration
+   */
+  updateDuration(duration) {
+    updateTimelineDuration(this, duration);
+  }
+
+  /**
+   * Updates the duration and the takeovers after a child stretches alone or loses tweens.
+   * @internal
+   * @param {Number} [duration]
+   */
+  updateDurationAndTakeovers(duration) {
+    updateTimelineDuration(this, duration);
+    // Rebuild the takeovers when the removal can change which child owns a shared property.
+    // A rebuild on every removal made remove 2.3 times slower on 1,000 children.
+    if (this._takeovers.length) this.rebuildTakeovers();
   }
 
   /**
@@ -601,8 +690,20 @@ export class Timeline extends Timer {
    */
   refresh() {
     forEachChildren(this, (/** @type {JSAnimation|Timer} */child) => {
-      if (/** @type {JSAnimation} */(child).refresh) /** @type {JSAnimation} */(child).refresh();
+      if (/** @type {JSAnimation} */(child).refresh) refreshTweens(/** @type {JSAnimation} */(child));
     });
+    this.refreshTakeovers();
+    return this;
+  }
+
+  /**
+   * @param  {Boolean} [softReset]
+   * @return {this}
+   */
+  reset(softReset = false) {
+    super.reset(softReset);
+    // Start the children past their end when the timeline starts reversed, its playhead starts at its end.
+    forEachChildren(this, (/** @type {Timer} */child) => resetTimerProperties(child, softReset, !!this._reversed));
     return this;
   }
 

@@ -1,4 +1,4 @@
-import { waapi, stagger, utils, spring } from '../../../../dist/modules/index.js';
+import { waapi, stagger, utils, spring } from 'animejs';
 
 const $animation = document.querySelector('.animation');
 const total = 36;

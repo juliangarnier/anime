@@ -55,7 +55,8 @@ export const proxyTargetSymbol: unique symbol;
 export const replaceLookupsSymbol: unique symbol;
 export const lookupsOwnerSymbol: unique symbol;
 export const noOriginalValueSymbol: unique symbol;
-export const minValue: 1e-11;
+export const minValue: 1e-7;
+export const timeTolerance: 5e-8;
 export const maxValue: 1000000000000;
 export const K: 1000;
 export const maxFps: 240;
@@ -75,6 +76,7 @@ export const unitsExecRgx: RegExp;
 export const lowerCaseRgx: RegExp;
 export const relativeValuesExecRgx: RegExp;
 export const cssVariableMatchRgx: RegExp;
+export const keywordTestRgx: RegExp;
 /**
  * /**
  */

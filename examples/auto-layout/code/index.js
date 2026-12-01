@@ -1,4 +1,4 @@
-import { createLayout, $, stagger, random } from '../../../dist/modules/index.js';
+import { createLayout, $, stagger, random } from 'animejs';
 
 const keywordSet = /^(const|let|var|function|return|if|else|for|while|new|this|true|false|null|undefined|async|await|import|export|from|class|extends)$/;
 const tokenRegex = /(['"`])(?:\\.|[^\\])*?\1|[a-zA-Z_$][a-zA-Z0-9_$]*|\s+|[^a-zA-Z_$'"`\s]+/g;
@@ -35,6 +35,7 @@ function highlightCode(el) {
 $('code').forEach(highlightCode);
 
 const layout = createLayout('.container', {
+  id: 'Code morph layout',
   loop: true,
   alternate: true,
   loopDelay: 500,
@@ -56,4 +57,4 @@ const layout = createLayout('.container', {
   }
 });
 
-document.fonts.ready.then(() => layout.update(({ root }) => root.classList.toggle('show-animejs')))
+document.fonts.ready.then(() => layout.update(({ root }) => root.classList.toggle('show-animejs'), { id: 'Code morph reveal' }))

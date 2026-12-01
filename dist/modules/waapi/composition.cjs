@@ -1,6 +1,6 @@
 /**
  * Anime.js - waapi - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -42,7 +42,11 @@ const removeWAAPIAnimation = ($el, property, parent) => {
     const matchParent = !parent || nextLookup.parent === parent;
     if (matchTarget && matchProperty && matchParent) {
       anim = nextLookup.animation;
-      try { anim.commitStyles(); } catch {}      anim.cancel();
+      // A canceled animation has no effect left: its styles were committed when it was canceled, and a
+      // commit now would write the current computed value over later inline changes.
+      if (anim.playState !== 'idle') {
+        try { anim.commitStyles(); } catch {}      }
+      anim.cancel();
       helpers.removeChild(WAAPIAnimationsLookups, nextLookup);
       const lookupParent = nextLookup.parent;
       if (lookupParent) {
@@ -75,8 +79,8 @@ const addWAAPIAnimation = (parent, $el, property, keyframes, params) => {
   const animTotalDuration = params.delay + (+params.duration * params.iterations);
   animation.playbackRate = parent._speed;
   if (parent.paused) animation.pause();
-  if (parent.duration < animTotalDuration) {
-    parent.duration = animTotalDuration;
+  if (parent._duration < animTotalDuration) {
+    parent._duration = animTotalDuration;
     parent.controlAnimation = animation;
   }
   parent.animations.push(animation);

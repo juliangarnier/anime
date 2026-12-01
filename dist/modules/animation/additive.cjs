@@ -1,6 +1,6 @@
 /**
  * Anime.js - animation - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -20,7 +20,7 @@ var render = require('../core/render.cjs');
 
 /**
  * @typedef AdditiveAnimation
- * @property {Number} duration
+ * @property {Number} _duration
  * @property {Number} _offset
  * @property {Number} _delay
  * @property {Tween} _head
@@ -63,28 +63,6 @@ const updateAdditive = () => {
   render.render(animation, 1, 1, 0, consts.tickModes.FORCE);
 };
 
-/**
- * @return {AdditiveAnimation}
- */
-const addAdditiveAnimation = () => {
-  let animation = additive.animation;
-  if (!animation) {
-    animation = {
-      duration: consts.minValue,
-      computeDeltaTime: consts.noop,
-      _offset: 0,
-      _delay: 0,
-      _head: null,
-      _tail: null,
-      // Blend tweens need the general loop and a progress per tween, so both render shortcuts stay off.
-      _hasSharedProgress: false,
-      _hasSimpleTweens: false,
-    };
-    additive.animation = animation;
-  }
-  return animation;
-};
-
 /** @param {Tween} tween */
 const addAdditiveTween = tween => {
   let properties = additiveLookups.get(tween.target);
@@ -92,7 +70,18 @@ const addAdditiveTween = tween => {
     properties = {};
     additiveLookups.set(tween.target, properties);
   }
-  const animation = addAdditiveAnimation();
+  if (!additive.animation) additive.animation = {
+    _duration: consts.minValue,
+    _offset: 0,
+    _delay: 0,
+    _head: null,
+    _tail: null,
+    // Blend tweens need the general loop and a progress per tween, so both render shortcuts stay off.
+    _hasSharedProgress: false,
+    _hasSimpleTweens: false,
+  };
+  /** @type {AdditiveAnimation} */
+  const animation = additive.animation;
   let lookupTween = properties[tween.property];
   if (!lookupTween) {
     lookupTween = { ...tween };

@@ -127,6 +127,24 @@ suite('WAAPI', () => {
     animation.revert();
   });
 
+  test('Keeps an inline style written after cancel', async () => {
+    const target = utils.$('#target-id')[0];
+    waapi.animate(target, { translate: ['0px 0px', '100px 0px'], duration: 100 }).cancel();
+    target.style.removeProperty('translate');
+    await nextFrames();
+    // Correct: the style stays removed, broken: the cancel event commits the computed value one frame later, 'none'
+    expect(target.style.translate).to.equal('');
+  });
+
+  test('Leaves the inline transform of the target alone on cancel', async () => {
+    const target = utils.$('#target-id')[0];
+    target.style.transform = 'none';
+    waapi.animate(target, { opacity: [0, 1], duration: 100 }).cancel();
+    await nextFrames();
+    // Correct: the transform stays, broken: the cancel removes an inline transform of none, ''
+    expect(target.style.transform).to.equal('none');
+  });
+
   test('A muted rewind ignores a finish event queued before the seek', async () => {
     let calls = 0;
     const animation = waapi.animate('#target-id', {
@@ -620,6 +638,15 @@ suite('WAAPI', () => {
     expect(utils.get($target1, 'opacity')).to.not.equal(utils.get($target2, 'opacity'));
   });
 
+  test('WAAPI ease names of Object.prototype play like an unknown ease name', () => {
+    const $target = utils.$('#target-id')[0];
+    for (const ease of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const animation = waapi.animate($target, { opacity: 0, autoplay: false, duration: 10, ease });
+      expect(animation.animations[0].effect.getTiming().easing).to.equal('linear');
+      animation.cancel();
+    }
+  });
+
   test('Looped timeline syncing a WAAPI animation updates values correctly after initial loop', () => {
     const [ $target1, $target2 ] = utils.$('.target-class');
     const waapiAnimA = waapi.animate($target1, {
@@ -667,6 +694,14 @@ suite('WAAPI', () => {
     tl.seek(300);
     expect(utils.get($target1, 'opacity')).to.equal('1');
     expect(utils.get($target2, 'opacity')).to.equal('1');
+  });
+
+  test('Throws a TypeError on assignment to the duration of a WAAPI animation', () => {
+    const animation = waapi.animate('#target-id', { opacity: 0, duration: 500, autoplay: false });
+    // @ts-expect-error - duration is read only
+    expect(() => { animation.duration = 1000; }).to.throw(TypeError);
+    expect(animation.duration).to.equal(500);
+    animation.revert();
   });
 
 });

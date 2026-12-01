@@ -1,4 +1,4 @@
-import { waapi, animate, stagger, createSpring, utils, eases, engine } from '../../../../dist/modules/index.js';
+import { waapi, animate, stagger, createSpring, utils, eases, engine } from 'animejs';
 
 let currentY = 0;
 let alternate = false;

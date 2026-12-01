@@ -1,4 +1,4 @@
-import { animate, createTimer, createTimeline, JSAnimation, Timeline, Timer, waapi, WAAPIAnimation, spring, Spring, createLayout, utils } from '../dist/modules/index.js';
+import { animate, createTimer, createTimeline, createDraggable, engine, JSAnimation, Timeline, Timer, waapi, WAAPIAnimation, spring, Spring, createLayout, utils } from '../dist/modules/index.js';
 import { composeComplexValue } from '../dist/modules/core/values.js';
 import { threeAdapter, getInstances } from '../dist/modules/adapters/three/index.js';
 import type { Tween } from '../dist/modules/types/index.js';
@@ -37,6 +37,8 @@ const timeline = createTimeline({
     this.targets;
   },
 });
+// @ts-expect-error The members tagged @internal are not in the declarations.
+timeline.renderChildren;
 
 animate([{ x: 0 }, { x: 0 }], {
   muted: false,
@@ -283,3 +285,27 @@ declare const perTarget: boolean;
 const seededEither: number | (() => number) = seeded({ perTarget });
 // @ts-expect-error A per target draw returns a generator.
 const seededNumber: number = seeded({ perTarget: true });
+
+// The times of an instance are read only, stretch() changes them.
+// @ts-expect-error duration is read only.
+timer.duration = 1000;
+// @ts-expect-error iterationDuration is read only.
+timer.iterationDuration = 1000;
+// @ts-expect-error duration is read only.
+animation.duration = 1000;
+// @ts-expect-error iterationDuration is read only.
+animation.iterationDuration = 1000;
+// @ts-expect-error duration is read only.
+timeline.duration = 1000;
+// @ts-expect-error iterationDuration is read only.
+timeline.iterationDuration = 1000;
+// @ts-expect-error deltaTime is read only.
+timer.deltaTime = 16;
+// @ts-expect-error deltaTime is read only.
+engine.deltaTime = 16;
+// @ts-expect-error duration is read only.
+waapi.animate('div', { opacity: 0 }).duration = 1000;
+// @ts-expect-error settlingDuration is read only.
+spring().settlingDuration = 1000;
+// @ts-expect-error velocity is read only.
+createDraggable('div').velocity = 0;

@@ -5,18 +5,16 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-import { animate, createTimer, utils } from '../../../dist/modules/index.js';
+import { animate, createTimer, utils } from 'animejs';
 
 // Side-effect import: registers the Object3D / Material / Instance adapters so
 // animate() / utils.set() accept raw three.js meshes and per-instance adapters.
-import { getInstances } from '../../../dist/modules/adapters/three/index.js';
-
-import { GUI } from 'tweaks/gui';
+import { getInstances } from 'animejs/adapters/three';
 
 // Scene + renderer. Colors come from the shared `examples/assets/css/styles.css` palette via `utils.set` and the engine's `var()` resolution path.
 
 const scene = new Scene();
-utils.set(scene, { background: 'var(--bg-1)' });
+utils.set(scene, { id: 'Transforms scene background', background: 'var(--bg-1)' });
 
 const camera = new PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
 camera.position.set(0, 7, 14);
@@ -41,7 +39,7 @@ controls.update();
 const grid = new GridHelper(20, 20, 0xffffff, 0xffffff);
 grid.position.set(0.5, -0.5, 0.5);
 scene.add(grid);
-utils.set(grid, { color: 'var(--fg-4)' });
+utils.set(grid, { id: 'Transforms grid color', color: 'var(--fg-4)' });
 
 // Lights
 scene.add(new AmbientLight(0xffffff, 0.5));
@@ -190,27 +188,17 @@ const setMode = (mode) => {
   else buildMeshMode();
 };
 
-let activeMode = 'Mesh';
-setMode(activeMode);
+// Edit mode in the editor: 'Mesh' or 'InstancedMesh'.
+const settings = {};
+utils.set(settings, { id: 'Transforms settings', mode: 'Mesh' });
 
-GUI.render(() => {
-  if (!GUI.BeginPanel('Transforms')) return;
-  const modeRef = GUI.Ref('@mode', 'Mesh');
-  const next = modeRef();
-  GUI.BeginToggleGroup('mode::.width_full', modeRef);
-    GUI.ToggleButtonInput('Mesh');
-    GUI.ToggleButtonInput('InstancedMesh');
-  GUI.EndToggleGroup();
-  if (next !== activeMode) {
-    activeMode = next;
-    setMode(activeMode);
-  }
-  GUI.EndPanel();
-});
+let activeMode;
 
 createTimer({
+  id: 'Transforms render loop',
   priority: 0,
   onUpdate: () => {
+    if (activeMode !== settings.mode) setMode(activeMode = settings.mode);
     controls.update();
     renderer.render(scene, camera);
   },

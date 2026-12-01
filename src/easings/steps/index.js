@@ -2,7 +2,7 @@ import {
   ceil,
   clamp,
   floor,
-} from "../../core/helpers.js";
+} from '../../core/helpers.js';
 
 import {
   makeTweakable,

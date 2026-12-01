@@ -1,12 +1,12 @@
 /**
  * Anime.js - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
 export { Timer, createTimer } from './timer/timer.js';
-export { JSAnimation, animate } from './animation/animation.js';
+export { JSAnimation, animate, refreshTweens, stretchAnimation } from './animation/animation.js';
 export { Timeline, createTimeline } from './timeline/timeline.js';
 export { Animatable, createAnimatable } from './animatable/animatable.js';
 export { Draggable, createDraggable } from './draggable/draggable.js';

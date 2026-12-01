@@ -5,7 +5,7 @@ export namespace additive {
 export function addAdditiveTween(tween: Tween): void;
 export function removeAdditiveTween(tween: Tween): void;
 export type AdditiveAnimation = {
-    duration: number;
+    _duration: number;
     _offset: number;
     _delay: number;
     _head: Tween;

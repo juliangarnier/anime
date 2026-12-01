@@ -9,4 +9,4 @@
 node_modules
 tests/results/
 CLAUDE.md
-.claude/settings.local.json
+.claude/

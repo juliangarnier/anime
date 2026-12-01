@@ -1,6 +1,6 @@
 /**
  * Anime.js - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -49,6 +49,8 @@ exports.Timer = timer.Timer;
 exports.createTimer = timer.createTimer;
 exports.JSAnimation = animation.JSAnimation;
 exports.animate = animation.animate;
+exports.refreshTweens = animation.refreshTweens;
+exports.stretchAnimation = animation.stretchAnimation;
 exports.Timeline = timeline.Timeline;
 exports.createTimeline = timeline.createTimeline;
 exports.Animatable = animatable.Animatable;

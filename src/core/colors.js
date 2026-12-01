@@ -12,6 +12,9 @@ import {
   isOklch,
   isColorFn,
   isUnd,
+  PI,
+  cos,
+  sin,
 } from './helpers.js';
 
 /**
@@ -115,12 +118,27 @@ const oklabChannelsToRgba = (L, a, b, alpha) => {
 }
 
 /**
- * A channel token -> number. 'none' reads as zero and a percentage maps to its reference value
+ * A channel token -> number. A token that is not a number, like 'none', reads as zero and a percentage maps to its reference value
  * @param  {String} token
  * @param  {Number} percentReference
  * @return {Number}
  */
-const parseChannel = (token, percentReference) => token === 'none' ? 0 : token[token.length - 1] === '%' ? parseFloat(token) / 100 * percentReference : parseFloat(token);
+const parseChannel = (token, percentReference) => (token[token.length - 1] === '%' ? parseFloat(token) / 100 * percentReference : parseFloat(token)) || 0;
+
+/**
+ * A channel token -> number between zero and its reference value, like CSS clamps it
+ * @param  {String} token
+ * @param  {Number} reference
+ * @return {Number}
+ */
+const clampedChannel = (token, reference) => clamp(parseChannel(token, reference), 0, reference);
+
+/**
+ * A hue token -> turns, a number without unit reads as degrees
+ * @param  {String} token
+ * @return {Number}
+ */
+const parseHue = token => parseChannel(token, 360) / (token.endsWith('turn') ? 1 : token.endsWith('grad') ? 400 : token.endsWith('rad') ? 2 * PI : 360);
 
 /**
  * All in one color converter that converts a color string value into an array of RGBA values
@@ -134,15 +152,15 @@ export const convertColorStringValuesToRgbaArray = colorString => {
   if (!tokens) return isHex(colorString) ? hexToRgba(colorString) : [0, 0, 0, 1];
   const first = isColorFn(colorString) ? 2 : 1;
   const t0 = tokens[first], t1 = tokens[first + 1], t2 = tokens[first + 2], t3 = tokens[first + 3];
-  const alpha = isUnd(t3) ? 1 : parseChannel(t3, 1);
-  if (isRgb(colorString)) return [parseChannel(t0, 255), parseChannel(t1, 255), parseChannel(t2, 255), alpha];
-  if (isHsl(colorString)) return hslChannelsToRgba(parseChannel(t0, 360) / 360, parseChannel(t1, 100) / 100, parseChannel(t2, 100) / 100, alpha);
+  const alpha = isUnd(t3) ? 1 : clampedChannel(t3, 1);
+  if (isRgb(colorString)) return [clampedChannel(t0, 255), clampedChannel(t1, 255), clampedChannel(t2, 255), alpha];
+  if (isHsl(colorString)) return hslChannelsToRgba(parseHue(t0), clampedChannel(t1, 100) / 100, clampedChannel(t2, 100) / 100, alpha);
   // Scale a, b and chroma percentages to .4, their peak in oklab and oklch.
   if (isOklab(colorString)) return oklabChannelsToRgba(parseChannel(t0, 1), parseChannel(t1, .4), parseChannel(t2, .4), alpha);
   if (isOklch(colorString)) {
     const chroma = parseChannel(t1, .4);
-    const hue = parseChannel(t2, 360) * Math.PI / 180;
-    return oklabChannelsToRgba(parseChannel(t0, 1), chroma * Math.cos(hue), chroma * Math.sin(hue), alpha);
+    const hue = parseHue(t2) * 2 * PI;
+    return oklabChannelsToRgba(parseChannel(t0, 1), chroma * cos(hue), chroma * sin(hue), alpha);
   }
   if (first === 2) {
     const space = tokens[1];

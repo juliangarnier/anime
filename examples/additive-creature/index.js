@@ -1,4 +1,4 @@
-import { animate, createTimeline, createTimer, stagger, utils } from '../../dist/modules/index.js';
+import { animate, createTimeline, createTimer, stagger, utils } from 'animejs';
 
 const creatureEl = document.querySelector('#creature');
 const viewport = { w: window.innerWidth * .5, h: window.innerHeight * .5 };
@@ -16,11 +16,13 @@ for (let i = 0; i < (rows * rows); i++) {
 const particuleEls = creatureEl.querySelectorAll('div');
 
 utils.set(creatureEl, {
+  id: 'Creature size',
   width: rows * 10 + 'em',
   height: rows * 10 + 'em'
 });
 
 utils.set(particuleEls, {
+  id: 'Creature particles rest',
   x: 0,
   y: 0,
   scale: scaleStagger,
@@ -36,6 +38,7 @@ utils.set(particuleEls, {
 
 const pulse = () => {
   animate(particuleEls, {
+    id: 'Creature pulse',
     keyframes: [
       {
         scale: 5,
@@ -53,9 +56,11 @@ const pulse = () => {
 }
 
 const mainLoop = createTimer({
+  id: 'Creature main loop',
   frameRate: 15, // Animate to the new cursor position every 250ms
   onUpdate: () => {
     animate(particuleEls, {
+      id: 'Creature follow cursor',
       x: cursor.x,
       y: cursor.y,
       delay: stagger(40, { grid, from }),
@@ -66,8 +71,9 @@ const mainLoop = createTimer({
   }
 });
 
-const autoMove = createTimeline()
+const autoMove = createTimeline({ id: 'Creature auto move' })
 .add(cursor, {
+  id: 'Creature auto move x',
   x: [-viewport.w * .45, viewport.w * .45],
   modifier: x => x + Math.sin(mainLoop.currentTime * .0007) * viewport.w * .5,
   duration: 3000,
@@ -78,15 +84,18 @@ const autoMove = createTimeline()
   onLoop: pulse,
 }, 0)
 .add(cursor, {
+  id: 'Creature auto move y',
   y: [-viewport.h * .45, viewport.h * .45],
   modifier: y => y + Math.cos(mainLoop.currentTime * .00012) * viewport.h * .5,
   duration: 1000,
   ease: 'inOutQuad',
   alternate: true,
   loop: true,
-}, 0);
+}, 0)
+.init();
 
 const manualMovementTimeout = createTimer({
+  id: 'Creature manual move timeout',
   duration: 1500,
   onComplete: () => autoMove.play(),
 });

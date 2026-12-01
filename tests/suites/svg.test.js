@@ -6,6 +6,7 @@ import {
   animate,
   utils,
   svg,
+  steps,
   createTimeline,
 } from '../../dist/modules/index.js';
 
@@ -207,6 +208,57 @@ suite('SVG', () => {
     resolve();
   });
 
+  test('Shares one path point between translateX and translateY of svg.createMotionPath', () => {
+    /** @type {HTMLElement} */
+    const $square = document.querySelector('#square');
+    /** @type {SVGPathElement} */
+    const $path = document.querySelector('#path');
+    const lengths = [];
+    $path.getPointAtLength = length => {
+      lengths.push(length);
+      return SVGGeometryElement.prototype.getPointAtLength.call($path, length);
+    }
+    const anim = animate($square, {
+      ...svg.createMotionPath($path),
+      ease: 'linear',
+      duration: 100,
+      autoplay: false,
+    });
+    lengths.length = 0;
+    anim.seek(50);
+    const half = utils.round($path.getTotalLength() / 2, 4);
+    expect(lengths).to.deep.equal([half, half - 1, half + 1]);
+    const point = SVGGeometryElement.prototype.getPointAtLength.call($path, half);
+    const ctm = $path.getCTM();
+    const x = point.x * ctm.a + point.y * ctm.c + ctm.e;
+    const y = point.x * ctm.b + point.y * ctm.d + ctm.f;
+    const [ translateX, translateY ] = $square.style.transform.match(/-?[\d.]+/g);
+    expect([utils.round(+translateX, 2), utils.round(+translateY, 2)]).to.deep.equal([utils.round(x, 2), utils.round(y, 2)]);
+  });
+
+  test('Follows a path that changes while the progress of svg.createMotionPath holds', () => {
+    /** @type {HTMLElement} */
+    const $square = document.querySelector('#square');
+    /** @type {SVGPathElement} */
+    const $path = document.querySelector('#path');
+    const { translateX, translateY } = svg.createMotionPath($path);
+    const anim = animate($square, {
+      translateX,
+      translateY,
+      ease: steps(1),
+      duration: 100,
+      autoplay: false,
+    });
+    anim.seek(10);
+    $path.setAttribute('d', 'M10 20L300 20');
+    anim.seek(20);
+    const ctm = $path.getCTM();
+    const pathStartX = 10 * ctm.a + 20 * ctm.c + ctm.e;
+    const pathStartY = 10 * ctm.b + 20 * ctm.d + ctm.f;
+    const [ x, y ] = $square.style.transform.match(/-?[\d.]+/g);
+    expect([utils.round(+x, 2), utils.round(+y, 2)]).to.deep.equal([utils.round(pathStartX, 2), utils.round(pathStartY, 2)]);
+  });
+
   test('morphTo morphs path d attribute from one shape to another', resolve => {
     const $path = document.querySelector('#path');
     const originalD = $path.getAttribute('d');
@@ -253,6 +305,49 @@ suite('SVG', () => {
     expect(midPoints).to.not.equal(endPoints);
     $polygon.setAttribute('points', originalPoints);
     resolve();
+  });
+
+  test('morphTo with a delay reads the previous morph at the start of its tween', () => {
+    const $svg = document.querySelector('#svg-element');
+    const [$from, $middle, $to] = ['M0 0 L100 0', 'M0 100 L100 100', 'M0 200 L100 200'].map(d => {
+      const $path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      $path.setAttribute('d', d);
+      return $svg.appendChild($path);
+    });
+    const tl = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+      .add($from, { d: svg.morphTo($middle, 0), duration: 1000 })
+      .add($from, { d: svg.morphTo($to, 0), duration: 500, delay: 300 }, 500);
+    tl.seek(799);
+    expect($from.getAttribute('d')).to.equal('M0 79.9 L100 79.9');
+    tl.seek(800);
+    expect($from.getAttribute('d')).to.equal('M0 80 L100 80');
+    tl.seek(1050);
+    expect($from.getAttribute('d')).to.equal('M0 140 L100 140');
+    tl.revert();
+    $from.remove();
+    $middle.remove();
+    $to.remove();
+  });
+
+  test('morphTo reads the keyframe that the previous morph plays at its start', () => {
+    const $svg = document.querySelector('#svg-element');
+    const [$path, $looped, $middle, $to] = ['M0 0 L100 0', 'M0 0 L100 0', 'M0 100 L100 100', 'M0 200 L100 200'].map(d => {
+      const $element = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      $element.setAttribute('d', d);
+      return $svg.appendChild($element);
+    });
+    const keyframes = () => [{ to: svg.morphTo($middle, 0), duration: 100 }, { to: svg.morphTo($to, 0), duration: 100 }];
+    const tl = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+      .add($path, { d: keyframes() }, 0)
+      .add($path, { d: svg.morphTo($middle, 0), duration: 100 }, 50)
+      .add($looped, { d: keyframes(), loop: 2 }, 0)
+      .add($looped, { d: svg.morphTo($to, 0), duration: 100 }, 450);
+    tl.seek(51);
+    expect($path.getAttribute('d')).to.equal('M0 50.5 L100 50.5');
+    tl.seek(451);
+    expect($looped.getAttribute('d')).to.equal('M0 51.5 L100 51.5');
+    tl.revert();
+    for (const $element of [$path, $looped, $middle, $to]) $element.remove();
   });
 
   test('morphTo keyframe array reads prevTween value between keyframes', resolve => {

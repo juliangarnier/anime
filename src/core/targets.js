@@ -93,19 +93,10 @@ export function parseTargets(targets) {
     let seen = null;
     for (let i = 0, l = flattened.length; i < l; i++) {
       const item = flattened[i];
-      if (isNil(item)) continue;
       const nodeList = getNodeList(item);
-      if (nodeList) {
-        for (let j = 0, jl = nodeList.length; j < jl; j++) {
-          const subItem = nodeList[j];
-          if (isNil(subItem) || (seen ? seen.has(subItem) : parsed.includes(subItem))) continue;
-          parsed.push(subItem);
-          if (seen) seen.add(subItem);
-          else if (parsed.length > dedupeSetThreshold) seen = new Set(parsed);
-        }
-      } else {
-        const target = /** @type {Target} */(item);
-        if (seen ? seen.has(target) : parsed.includes(target)) continue;
+      for (let j = 0, jl = nodeList ? nodeList.length : 1; j < jl; j++) {
+        const target = /** @type {Target} */(nodeList ? nodeList[j] : item);
+        if (isNil(target) || (seen ? seen.has(target) : parsed.includes(target))) continue;
         parsed.push(target);
         if (seen) seen.add(target);
         else if (parsed.length > dedupeSetThreshold) seen = new Set(parsed);

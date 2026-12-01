@@ -1,6 +1,6 @@
 /**
  * Anime.js - UMD bundle
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -238,7 +238,7 @@
  * @property {Number} _startTime
  * @property {Number} _changeDuration
  * @property {tweenTypes} _tweenType
- * @property {((target: Target, value: Number, tween: Tween) => void) | null} _setter
+ * @property {((target: Target, value: Number, tween: Tween, muteCallbacks: Number) => void) | null} _setter
  * @property {valueTypes} _valueType
  * @property {Number} _composition
  * @property {Number} _isOverridden
@@ -780,7 +780,9 @@
 
   // Numbers
 
-  const minValue = 1e-11;
+  const minValue = 1e-7;
+  // Half the step of the rounding of times to 7 decimals.
+  const timeTolerance = 5e-8;
   const maxValue = 1e12;
   const K = 1e3;
   const maxFps = 240;
@@ -843,6 +845,7 @@
   const lowerCaseRgx = /([a-z])([A-Z])/g;
   const relativeValuesExecRgx = /(\*=|\+=|-=)/;
   const cssVariableMatchRgx = /var\(\s*(--[\w-]+)(?:\s*,\s*([^)]+))?\s*\)/;
+  const keywordTestRgx = /^[a-z]+$/i;
 
   
 
@@ -901,7 +904,7 @@
     defaults,
     /** @type {Number} */
     precision: 4,
-    /** @type {Number} equals 1 in ms mode, 0.001 in s mode */
+    /** @type {Number} equals 1 in ms mode, 1000 in s mode */
     timeScale: 1,
     /** @type {Number} */
     tickThreshold: 200,
@@ -927,7 +930,7 @@
 
   // The build writes the package version in place of the placeholder, the type stays a string.
   /** @type {string} */
-  const version = '5.0.0-beta.3';
+  const version = '5.0.0-beta.4';
 
   const globalVersions = { version, engine: null };
 
@@ -954,8 +957,8 @@
    */
   const stringStartsWith = (str, sub) => str.indexOf(sub) === 0;
 
-  // Note: Date.now is used instead of performance.now since it is precise enough for timings calculations, performs slightly faster and works in Node.js environement.
-  const now = Date.now;
+  // Read performance.now, the clock of the requestAnimationFrame timestamp, so the times of the engine loop and of the other calls compare.
+  const now = performance.now.bind(performance);
 
   // Types checkers
 
@@ -1097,12 +1100,53 @@
   const clampInfinity = v => v === Infinity ? maxValue : v === -Infinity ? -maxValue : v;
 
   /**
+   * Rounds a time in milliseconds to 7 decimals
+   * A time below the rounding precision keeps its value, so a stretch to 0 keeps the proportions of its parts.
+   *
+   * @param  {Number} v - Time value to round
+   * @return {Number}
+   */
+  const roundTime = v => abs(v) < minValue ? v : round$1(v, 7);
+
+  /**
    * Normalizes time value with minimum threshold
    *
    * @param  {Number} v - Time value to normalize
    * @return {Number}
    */
-  const normalizeTime = v => v <= minValue ? minValue : clampInfinity(round$1(v, 11));
+  const normalizeTime = v => v <= 0 ? minValue : clampInfinity(roundTime(v));
+
+  /**
+   * Returns the duration of all the iterations and the loop delays between them
+   *
+   * @param  {Number} iterationDuration
+   * @param  {Number} loopDelay
+   * @param  {Number} iterationCount
+   * @return {Number}
+   */
+  const getTotalDuration = (iterationDuration, loopDelay, iterationCount) => clampInfinity(iterationCount > 1 ? round$1((iterationDuration + loopDelay) * iterationCount - loopDelay, 7) : iterationDuration) || minValue;
+
+  // Read the time unit through a local binding, V8 then folds it in seek.
+  // Reading the imported globals there cost 2.4 to 5.3 percent on one property updates in Chrome.
+  const timeSettings = globals;
+
+  /**
+   * Converts a time in the unit of engine.timeUnit to milliseconds
+   * Rounds to the precision of all derived times, so a time written in seconds equals the stored time.
+   *
+   * @param  {Number} time
+   * @return {Number}
+   */
+  // Round inline, a call to round here made one property seeks 4 percent slower in Chrome.
+  const toMs = time => _round(time * timeSettings.timeScale * 1e7) / 1e7;
+
+  /**
+   * Converts a time in milliseconds to the unit of engine.timeUnit
+   *
+   * @param  {Number} time
+   * @return {Number}
+   */
+  const fromMs = time => time / timeSettings.timeScale;
 
   // Arrays
 
@@ -1165,7 +1209,8 @@
             if (isFnc(listener)) {
               callbacks.push(listener);
             } else {
-              instance._resolve = noop;
+              // The completing instance passes itself, so a queue moved to another instance drains once.
+              listener._resolve = noop;
               for (let i = 0, l = callbacks.length; i < l; i++) callbacks[i]();
             }
           };
@@ -1270,32 +1315,15 @@
         }
         const valueEnd = pos - 1;
         // Decompose multi-arg functions into individual axis properties
-        if (name === 'translate' || name === 'translate3d') {
-          if (c1 === -1) {
-            cachedTransforms.translateX = inlineTransforms.substring(valueStart, valueEnd).trim();
-          } else {
-            cachedTransforms.translateX = inlineTransforms.substring(valueStart, c1).trim();
-            if (c2 === -1) {
-              cachedTransforms.translateY = inlineTransforms.substring(c1 + 1, valueEnd).trim();
-            } else {
-              cachedTransforms.translateY = inlineTransforms.substring(c1 + 1, c2).trim();
-              cachedTransforms.translateZ = inlineTransforms.substring(c2 + 1, valueEnd).trim();
-            }
-          }
-        } else if (name === 'scale' || name === 'scale3d') {
-          if (c1 === -1) {
-            cachedTransforms.scale = inlineTransforms.substring(valueStart, valueEnd).trim();
-          } else {
-            cachedTransforms.scaleX = inlineTransforms.substring(valueStart, c1).trim();
-            if (c2 === -1) {
-              cachedTransforms.scaleY = inlineTransforms.substring(c1 + 1, valueEnd).trim();
-            } else {
-              cachedTransforms.scaleY = inlineTransforms.substring(c1 + 1, c2).trim();
-              cachedTransforms.scaleZ = inlineTransforms.substring(c2 + 1, valueEnd).trim();
-            }
-          }
-        } else {
+        const axes = name === 'translate' || name === 'translate3d' ? 'translate' : name === 'scale' || name === 'scale3d' ? 'scale' : null;
+        if (!axes) {
           cachedTransforms[name] = inlineTransforms.substring(valueStart, valueEnd);
+        } else if (c1 === -1) {
+          cachedTransforms[axes === 'scale' ? axes : 'translateX'] = inlineTransforms.substring(valueStart, valueEnd).trim();
+        } else {
+          cachedTransforms[axes + 'X'] = inlineTransforms.substring(valueStart, c1).trim();
+          cachedTransforms[axes + 'Y'] = inlineTransforms.substring(c1 + 1, c2 === -1 ? valueEnd : c2).trim();
+          if (c2 !== -1) cachedTransforms[axes + 'Z'] = inlineTransforms.substring(c2 + 1, valueEnd).trim();
         }
       }
       // Resolve the requested property from the cache
@@ -1524,12 +1552,27 @@
   };
 
   /**
-   * A channel token -> number. 'none' reads as zero and a percentage maps to its reference value
+   * A channel token -> number. A token that is not a number, like 'none', reads as zero and a percentage maps to its reference value
    * @param  {String} token
    * @param  {Number} percentReference
    * @return {Number}
    */
-  const parseChannel = (token, percentReference) => token === 'none' ? 0 : token[token.length - 1] === '%' ? parseFloat(token) / 100 * percentReference : parseFloat(token);
+  const parseChannel = (token, percentReference) => (token[token.length - 1] === '%' ? parseFloat(token) / 100 * percentReference : parseFloat(token)) || 0;
+
+  /**
+   * A channel token -> number between zero and its reference value, like CSS clamps it
+   * @param  {String} token
+   * @param  {Number} reference
+   * @return {Number}
+   */
+  const clampedChannel = (token, reference) => clamp$1(parseChannel(token, reference), 0, reference);
+
+  /**
+   * A hue token -> turns, a number without unit reads as degrees
+   * @param  {String} token
+   * @return {Number}
+   */
+  const parseHue = token => parseChannel(token, 360) / (token.endsWith('turn') ? 1 : token.endsWith('grad') ? 400 : token.endsWith('rad') ? 2 * PI : 360);
 
   /**
    * All in one color converter that converts a color string value into an array of RGBA values
@@ -1543,15 +1586,15 @@
     if (!tokens) return isHex(colorString) ? hexToRgba(colorString) : [0, 0, 0, 1];
     const first = isColorFn(colorString) ? 2 : 1;
     const t0 = tokens[first], t1 = tokens[first + 1], t2 = tokens[first + 2], t3 = tokens[first + 3];
-    const alpha = isUnd(t3) ? 1 : parseChannel(t3, 1);
-    if (isRgb(colorString)) return [parseChannel(t0, 255), parseChannel(t1, 255), parseChannel(t2, 255), alpha];
-    if (isHsl(colorString)) return hslChannelsToRgba(parseChannel(t0, 360) / 360, parseChannel(t1, 100) / 100, parseChannel(t2, 100) / 100, alpha);
+    const alpha = isUnd(t3) ? 1 : clampedChannel(t3, 1);
+    if (isRgb(colorString)) return [clampedChannel(t0, 255), clampedChannel(t1, 255), clampedChannel(t2, 255), alpha];
+    if (isHsl(colorString)) return hslChannelsToRgba(parseHue(t0), clampedChannel(t1, 100) / 100, clampedChannel(t2, 100) / 100, alpha);
     // Scale a, b and chroma percentages to .4, their peak in oklab and oklch.
     if (isOklab(colorString)) return oklabChannelsToRgba(parseChannel(t0, 1), parseChannel(t1, .4), parseChannel(t2, .4), alpha);
     if (isOklch(colorString)) {
       const chroma = parseChannel(t1, .4);
-      const hue = parseChannel(t2, 360) * Math.PI / 180;
-      return oklabChannelsToRgba(parseChannel(t0, 1), chroma * Math.cos(hue), chroma * Math.sin(hue), alpha);
+      const hue = parseHue(t2) * 2 * PI;
+      return oklabChannelsToRgba(parseChannel(t0, 1), chroma * cos(hue), chroma * sin(hue), alpha);
     }
     if (first === 2) {
       const space = tokens[1];
@@ -1569,6 +1612,54 @@
       }
     }
     return [0, 0, 0, 1];
+  };
+
+  const angleUnitsMap = { 'deg': 1, 'rad': 180 / PI, 'turn': 360 };
+  const convertedValuesCache = {};
+
+  
+
+  /**
+   * @param  {DOMTarget} el
+   * @param  {Number} currentNumber
+   * @param  {String} currentUnit
+   * @param  {String} unit
+   * @param  {valueTypes} type
+   * @param  {Boolean} [force]
+   * @return {Number}
+   */
+  const convertValueUnit = (el, currentNumber, currentUnit, unit, type, force = false) => {
+    if (type === valueTypes.UNIT && currentUnit === unit) { // TODO: Check if checking against the same unit string is necessary
+      return currentNumber;
+    }
+    const cachedKey = currentNumber + currentUnit + unit;
+    const cached = convertedValuesCache[cachedKey];
+    if (!isUnd(cached) && !force) {
+      return cached;
+    } else {
+      let convertedValue;
+      if (currentUnit in angleUnitsMap) {
+        convertedValue = currentNumber * angleUnitsMap[currentUnit] / angleUnitsMap[unit];
+      } else {
+        const baseline = 100;
+        const tempEl = /** @type {DOMTarget} */(el.cloneNode());
+        const parentNode = el.parentNode;
+        const parentEl = (parentNode && (parentNode !== doc)) ? parentNode : doc.body;
+        parentEl.appendChild(tempEl);
+        const elStyle = tempEl.style;
+        // Measure the unit alone: the display, padding, border, size limits and flex sizing of the element would change the width
+        elStyle.cssText += 'display:block;padding:0;border:0;min-width:0;max-width:none;flex:none;';
+        elStyle.width = baseline + currentUnit;
+        const currentUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
+        elStyle.width = baseline + unit;
+        const newUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
+        const factor = currentUnitWidth / newUnitWidth;
+        parentEl.removeChild(tempEl);
+        convertedValue = factor * currentNumber;
+      }
+      convertedValuesCache[cachedKey] = convertedValue;
+      return convertedValue;
+    }
   };
 
   
@@ -1678,7 +1769,8 @@
     if (inlineStyles && inlineValueStore) {
       inlineValueStore.value = inlineStyles;
     }
-    const value = inlineStyles || getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
+    // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
+    const value = inlineStyles && (inlineStyles === 'auto' || !keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
     return value === 'auto' ? '0' : value;
   };
 
@@ -1690,6 +1782,8 @@
    * @return {String|Number}
    */
   const getOriginalAnimatableValue = (target, propName, tweenType, inlineValueStore) => {
+    // Clear the store first so its value is the inline value of this read, or none.
+    if (inlineValueStore) inlineValueStore.value = noOriginalValueSymbol;
     const type = !isUnd(tweenType) ? tweenType : getTweenType(target, propName);
     const adapterProp = resolveAdapterEntry(target, propName);
     if (adapterProp) {
@@ -1782,6 +1876,18 @@
   };
 
   /**
+   * Reads the start value of a tween again, for a refresh or for a timeline that composes the tween again.
+   * @param {Tween} tween
+   * @param {String|Number} value
+   */
+  const setFromValue = (tween, value) => {
+    const { t, n, u, d } = decomposeRawValue(value);
+    // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
+    if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(d[i]) ? 0 : d[i]);
+    tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
+  };
+
+  /**
    * @param  {Tween} tween
    * @return {TweenDecomposedValue}
    */
@@ -1837,9 +1943,10 @@
    * @param  {Boolean} forcedRender
    * @param  {Number} internalRender
    * @param  {Boolean} hasSharedProgress
+   * @param  {Number} muteCallbacks
    * @return {Number}
    */
-  const renderSimpleTweens = (tween, iterationTime, forcedRender, internalRender, hasSharedProgress) => {
+  const renderSimpleTweens = (tween, iterationTime, forcedRender, internalRender, hasSharedProgress, muteCallbacks) => {
     let hasRendered = 0;
     let sharedProgress = NaN;
     while (tween) {
@@ -1866,7 +1973,7 @@
           // Move the tween time only with a write, an internal render composes a value without one.
           // Write it in this branch, a test of internalRender on the walk branch cost 5 percent on timelines.
           tween._currentTime = tweenNewTime;
-          if (tween._setter) tween._setter(tween.target, value, tween);
+          if (tween._setter) tween._setter(tween.target, value, tween, muteCallbacks);
           else tween.target[tween.property] = value;
           hasRendered = 1;
         }
@@ -1887,9 +1994,9 @@
   const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
 
     const parent = tickable.parent;
-    const duration = tickable.duration;
+    const duration = tickable._duration;
     const completed = tickable.completed;
-    const iterationDuration = tickable.iterationDuration;
+    const iterationDuration = tickable._iterationDuration;
     const iterationCount = tickable.iterationCount;
     const _currentIteration = tickable._currentIteration;
     const _loopDelay = tickable._loopDelay;
@@ -1898,9 +2005,12 @@
     const _hasChildren = tickable._hasChildren;
     const tickableDelay = tickable._delay;
     const tickablePrevAbsoluteTime = tickable._currentTime; // TODO: rename ._currentTime to ._absoluteCurrentTime
-    const tickableAbsoluteTime = time - tickableDelay;
-    const tickablePrevTime = clamp$1(tickablePrevAbsoluteTime, -tickableDelay, duration);
-    const tickableCurrentTime = clamp$1(tickableAbsoluteTime, -tickableDelay, duration);
+    // Convert the time to a number here, so V8 keeps it unboxed. The parameter read as is cost 10 to 19 percent on looped and timeline frames in node.
+    const tickableAbsoluteTime = +time;
+    // Clamp at the start of a positive delay or at the animation start, so a seek reaches the start of an animation with a negative delay.
+    const tickableStartTime = tickableDelay > 0 ? -tickableDelay : 0;
+    const tickablePrevTime = clamp$1(tickablePrevAbsoluteTime, tickableStartTime, duration);
+    const tickableCurrentTime = clamp$1(tickableAbsoluteTime, tickableStartTime, duration);
     const deltaTime = tickableAbsoluteTime - tickablePrevAbsoluteTime;
     const isCurrentTimeAboveZero = tickableCurrentTime > 0;
     const isCurrentTimeEqualOrAboveDuration = tickableCurrentTime >= duration;
@@ -1916,11 +2026,14 @@
     // Execute the "expensive" iterations calculations only when necessary
     if (iterationCount > 1) {
       // bitwise NOT operator seems to be generally faster than Math.floor() across browsers
-      const period = iterationDuration + (isCurrentTimeEqualOrAboveDuration ? 0 : _loopDelay);
-      const currentIteration = ~~(tickableCurrentTime / period);
-      tickable._currentIteration = clamp$1(currentIteration, 0, iterationCount);
+      const period = iterationDuration + _loopDelay;
+      // Count a loop delay of a reversed timer with the next iteration, so it holds the start of that iteration like a backward playback.
+      const iterationProgress = (tickableCurrentTime + _reversed * _loopDelay) / period;
+      // Move the progress up by 1e-15 of its value, a few floating point steps, so a time at an iteration start that the division leaves below it starts that iteration at any iteration count.
+      // Stop at the last iteration, so a time that this moves to the end ends that iteration instead of starting one more.
+      const currentIteration = min(~~(iterationProgress + abs(iterationProgress) * 1e-15), iterationCount - 1);
       // Prevent the iteration count to go above the max iterations when reaching the end of the animation
-      if (isCurrentTimeEqualOrAboveDuration) tickable._currentIteration--;
+      tickable._currentIteration = isCurrentTimeEqualOrAboveDuration ? iterationCount - 1 : max(currentIteration, 0);
       isOdd = tickable._currentIteration % 2;
       // Derive the elapsed time from the truncation that gave currentIteration,
       // so a modulo under float drift at an iteration boundary cannot write the wrong end of the tween for one frame.
@@ -1945,7 +2058,8 @@
       if (!muteCallbacks && !(parent && isRunningBackwards)) {
         tickable.onBegin(tickable);
       }
-    } else if (tickableAbsoluteTime <= 0) {
+    } else if (tickableAbsoluteTime <= 0 && !_hasChildren) {
+      // Keep began on a timeline until its children rendered, so they run their callbacks on a move back to its start.
       tickable.began = false;
     }
 
@@ -1956,26 +2070,32 @@
     }
 
     // Render a timeline child from its offset instead of its delay so a seek covers the gap left by a truncated sibling.
-    const renderStartTime = parent && tickableDelay > 0 ? -tickableDelay : 0;
+    const renderStartTime = parent ? tickableStartTime : 0;
     const tickableLaterTime = tickableAbsoluteTime > tickablePrevAbsoluteTime ? tickableAbsoluteTime : tickablePrevAbsoluteTime;
     const tickableEarlierTime = tickableAbsoluteTime < tickablePrevAbsoluteTime ? tickableAbsoluteTime : tickablePrevAbsoluteTime;
     if (
       forcedTick ||
       // Skip a move that stays before the start or past the end, it changes no value.
       // Render the end also on a frame that the frame rate skips.
-      (tickMode === tickModes.AUTO || isCurrentTimeEqualOrAboveDuration) &&
-      tickableLaterTime >= renderStartTime && tickableEarlierTime <= duration ||
-      isCurrentTimeEqualOrAboveDuration && !completed && isSetter // This prevents 0 duration tickables to be skipped
+      // Render a move back to the start on that frame too, the next update stays before the start and writes no value.
+      (tickMode === tickModes.AUTO || isCurrentTimeEqualOrAboveDuration || !isCurrentTimeAboveZero && tickablePrevTime > 0) &&
+      tickableLaterTime >= renderStartTime && tickableEarlierTime <= duration
     ) {
 
-      if (isCurrentTimeAboveZero) {
+      // Take the time of the frames that the frame rate skipped, so deltaTime counts from the previous update.
+      const tickableSkippedTime = tickable._skippedTime;
+      tickable._skippedTime = 0;
+      // Update on a move back to the start too, it writes the start values like a move past the end writes the end values.
+      const isPrevOrCurrentTimeAboveZero = isCurrentTimeAboveZero || tickablePrevTime > 0;
+
+      if (isPrevOrCurrentTimeAboveZero) {
         // Trigger onUpdate callback before rendering
-        tickable.computeDeltaTime(tickablePrevTime);
+        tickable._deltaTime = tickableCurrentTime - tickablePrevTime + tickableSkippedTime;
         // Skip the call while the slot still holds noop, a page with one real callback makes this call site polymorphic for every animation.
         if (!muteCallbacks && tickable.onBeforeUpdate !== noop) {
           tickable.onBeforeUpdate(tickable);
           // Update the owners again, the callback can seek the timeline or another child.
-          if (parent) /** @type {Timeline} */(parent).updateTakeovers(tickable._offset + time / tickable._speed);
+          if (parent) /** @type {Timeline} */(parent).updateTakeovers(tickable._offset + (time + tickableDelay) / tickable._speed);
         }
       }
 
@@ -1999,7 +2119,8 @@
 
         // Take the short walk when every tween is simple so render skips the sibling gate and the value type switch.
         if (/** @type {JSAnimation} */(tickable)._hasSimpleTweens) {
-          if (renderSimpleTweens(tween, iterationTime, forcedRender, internalRender, hasSharedProgress) && isCurrentTimeAboveZero) hasRendered = 1;
+          // Terser inlines a single call as an immediately called arrow, which made minified simple tween updates 2 to 8 percent slower.
+          hasRendered = /*#__NOINLINE__*/ renderSimpleTweens(tween, iterationTime, forcedRender, internalRender, hasSharedProgress, muteCallbacks);
         } else {
 
           let sharedProgress = NaN;
@@ -2083,7 +2204,7 @@
                 tweenTarget = tween.target;
 
                 if (tween._setter) {
-                  tween._setter(tweenTarget, number, tween);
+                  tween._setter(tweenTarget, number, tween, muteCallbacks);
                 } else if (tweenIsObject) {
                   tweenTarget[tweenProperty] = value;
                 } else if (tweenType === tweenTypes.ATTRIBUTE) {
@@ -2111,7 +2232,7 @@
                   }
                 }
 
-                if (isCurrentTimeAboveZero) hasRendered = 1;
+                hasRendered = 1;
 
               } else {
                 // Used for composing timeline tweens without having to do a real render
@@ -2124,6 +2245,9 @@
           if (tweenTransformsNeedUpdate) tweenTargetTransformsStyle.transform = buildTransformString(tweenTargetTransformsProperties);
         }
 
+        // Clear hasRendered on a move that stays at or before the start, it calls no onRender.
+        // Clear it here, a test of the flag in each walk cost 1 percent on one property updates.
+        if (!isPrevOrCurrentTimeAboveZero) hasRendered = 0;
         // Same noop test as onBeforeUpdate, one real callback on the page makes this call site polymorphic.
         if (!muteCallbacks && hasRendered && /** @type {JSAnimation} */(tickable).onRender !== noop) {
           /** @type {JSAnimation} */(tickable).onRender(/** @type {JSAnimation} */(tickable));
@@ -2131,30 +2255,33 @@
       }
 
       // Same noop test as onBeforeUpdate, one real callback on the page makes this call site polymorphic.
-      if (!muteCallbacks && isCurrentTimeAboveZero && tickable.onUpdate !== noop) {
+      if (!muteCallbacks && isPrevOrCurrentTimeAboveZero && tickable.onUpdate !== noop) {
         tickable.onUpdate(tickable);
       }
 
+    } else if (tickMode === tickModes.NONE) {
+      // Count the time of a frame that the frame rate skips above zero, a frame at or before the start begins the count again.
+      tickable._skippedTime = isCurrentTimeAboveZero ? tickable._skippedTime + tickableCurrentTime - tickablePrevTime : 0;
     }
 
     // End tweens rendering
 
     // Handle setters on timeline differently and allow re-trigering the onComplete callback when seeking backwards
     if (parent && isSetter) {
-      if (!muteCallbacks && (
+      if (
         // (tickableAbsoluteTime > 0 instead) of (tickableAbsoluteTime >= duration) to prevent floating point precision issues
         // see: https://github.com/juliangarnier/anime/issues/1088
-        (parent.began && !isRunningBackwards && tickableAbsoluteTime > 0 && !completed) ||
-        (isRunningBackwards && tickableAbsoluteTime <= minValue && completed)
-      )) {
-        tickable.onComplete(tickable);
+        parent.began && completed === isRunningBackwards &&
+        (isRunningBackwards ? tickableAbsoluteTime <= minValue : tickableAbsoluteTime > 0)
+      ) {
+        if (!muteCallbacks) tickable.onComplete(tickable);
         tickable.completed = !isRunningBackwards;
       }
     // If currentTime is both above 0 and at least equals to duration, handles normal onComplete or infinite loops
     } else if (isCurrentTimeAboveZero && isCurrentTimeEqualOrAboveDuration) {
       if (iterationCount === Infinity) {
         // Offset the tickable _startTime with its duration to reset _currentTime to 0 and continue the infinite timer
-        tickable._startTime += tickable.duration;
+        tickable._startTime += tickable._duration;
       } else if (tickable._currentIteration >= iterationCount - 1) {
         // By setting paused to true, we tell the engine loop to not render this tickable and removes it from the list on the next tick
         tickable.paused = true;
@@ -2189,6 +2316,28 @@
     const previousIteration = tickable._currentIteration;
     render(tickable, time, muteCallbacks, internalRender, tickMode);
     if (tickable._hasChildren) /** @type {Timeline} */(tickable).renderChildren(time, muteCallbacks, internalRender, tickMode, previousIteration);
+  };
+
+  /**
+   * Composes the value of a tween at a progress into _value like render, without a write to its target.
+   * @param  {Tween} tween
+   * @param  {Number} progress
+   * @return {String|Number}
+   */
+  const composeTweenValue = (tween, progress) => {
+    const modifier = tween._modifier;
+    const valueType = tween._valueType;
+    const isNumber = valueType === valueTypes.NUMBER;
+    const precision = (isNumber && tween._tweenType === tweenTypes.OBJECT) || progress === 0 || progress === 1 ? -1 : globals.precision;
+    if (valueType === valueTypes.COMPLEX) return tween._value = composeComplexValue(tween, progress, precision);
+    if (valueType === valueTypes.COLOR) {
+      const fromNumbers = tween._fromNumbers;
+      const toNumbers = tween._toNumbers;
+      const channel = (/** @type {Number} */i) => round$1(/** @type {Number} */(modifier(Math.sqrt(fromNumbers[i] * fromNumbers[i] * (1 - progress) + toNumbers[i] * toNumbers[i] * progress))), 0);
+      return tween._value = `rgba(${channel(0)},${channel(1)},${channel(2)},${modifier(lerp$1(fromNumbers[3], toNumbers[3], progress))})`;
+    }
+    const number = modifier(round$1(lerp$1(tween._fromNumber, tween._toNumber, progress), precision));
+    return tween._value = isNumber ? number : `${number}${tween._unit}`;
   };
 
   
@@ -2253,19 +2402,10 @@
       let seen = null;
       for (let i = 0, l = flattened.length; i < l; i++) {
         const item = flattened[i];
-        if (isNil(item)) continue;
         const nodeList = getNodeList(item);
-        if (nodeList) {
-          for (let j = 0, jl = nodeList.length; j < jl; j++) {
-            const subItem = nodeList[j];
-            if (isNil(subItem) || (seen ? seen.has(subItem) : parsed.includes(subItem))) continue;
-            parsed.push(subItem);
-            if (seen) seen.add(subItem);
-            else if (parsed.length > dedupeSetThreshold) seen = new Set(parsed);
-          }
-        } else {
-          const target = /** @type {Target} */(item);
-          if (seen ? seen.has(target) : parsed.includes(target)) continue;
+        for (let j = 0, jl = nodeList ? nodeList.length : 1; j < jl; j++) {
+          const target = /** @type {Target} */(nodeList ? nodeList[j] : item);
+          if (isNil(target) || (seen ? seen.has(target) : parsed.includes(target))) continue;
           parsed.push(target);
           if (seen) seen.add(target);
           else if (parsed.length > dedupeSetThreshold) seen = new Set(parsed);
@@ -2384,7 +2524,8 @@
               } else {
                 tween._number = n;
               }
-              tween._setter(tweenTarget, tween._number, tween);
+              // Mute the write, the setter of a timer target seeks it.
+              tween._setter(tweenTarget, tween._number, tween, 1);
             }
           } else if (tweenType === tweenTypes.OBJECT) {
             // Restore null and undefined on plain objects, only DOM styles treat them as missing values.
@@ -2452,18 +2593,20 @@
 
     /** @param {Number} [initTime] */
     constructor(initTime = 0) {
+      // Start _deltaTime as negative zero so V8 stores it as a double, then reset it to zero, see the Timer constructor.
       /** @type {Number} */
-      this.deltaTime = 0;
+      this._deltaTime = -0;
+      this._deltaTime = 0;
       /** @type {Number} */
       this._currentTime = initTime;
       /** @type {Number} */
       this._lastTickTime = initTime;
       /** @type {Number} */
       this._startTime = initTime;
+      // Start _skippedTime as negative zero so V8 stores it as a double, a timer then keeps its class at its first decimal time.
       /** @type {Number} */
-      this._lastTime = initTime;
-      /** @type {Number} */
-      this._frameDuration = K / maxFps;
+      this._skippedTime = -0;
+      this._skippedTime = 0;
       /** @type {Number} */
       this._fps = maxFps;
       /** @type {Number} */
@@ -2476,6 +2619,10 @@
       this._tail = null;
     }
 
+    get deltaTime() {
+      return fromMs(this._deltaTime);
+    }
+
     get fps() {
       return this._fps;
     }
@@ -2483,10 +2630,8 @@
     set fps(frameRate) {
       const fr = +frameRate;
       const fps = fr < minValue ? minValue : fr;
-      const frameDuration = K / fps;
       if (fps > defaults.frameRate) defaults.frameRate = fps;
       this._fps = fps;
-      this._frameDuration = frameDuration;
     }
 
     get speed() {
@@ -2500,29 +2645,24 @@
 
     /**
      * @param  {Number} time
+     * @param  {Number} [period] The time since the previous frame of the display
      * @return {tickModes}
      */
-    requestTick(time) {
-      const frameDuration = this._frameDuration;
+    requestTick(time, period = K / this._fps) {
+      const frameDuration = K / this._fps;
       const elapsed = time - this._lastTickTime;
-      const quarterFrame = frameDuration * .25;
-      const tolerance = quarterFrame < 4 ? quarterFrame : 4;
-      // Tick frames that arrive a little early so requestAnimationFrame jitter drops none.
-      // Cap the tolerance at 4ms so it stays small at high fps.
+      // Tick the frame nearest to the next slot, a frame less than half a display frame before the slot is nearer than the frame after it.
+      // A display slower than the frame rate ticks each frame, a second call at the same time has no display frame and does not tick.
+      const tolerance = (period < frameDuration ? period : frameDuration) * .5;
       if (elapsed + tolerance < frameDuration) return tickModes.NONE;
-      this._lastTickTime = elapsed >= frameDuration ? time - (elapsed % frameDuration) : time;
+      // Move the slots back by the time an early frame comes before its slot, up to 1% of a frame, so a display up to 1% faster than the frame rate skips no frame.
+      const lead = clamp$1(frameDuration - elapsed, 0, frameDuration * .01);
+      // Keep the slots for a frame up to 1.5 tolerances late so the noise of a frame time loses no update, a larger factor gives two short intervals after a late frame.
+      const isNearSlot = elapsed < frameDuration + tolerance * 1.5;
+      // Move the slots by one frame of the frame rate, so a faster display keeps the frame rate.
+      // Start them at a later frame, so the stale slots of a timer that ran without a limit give no update right after it.
+      this._lastTickTime = isNearSlot ? this._lastTickTime + frameDuration - lead : time;
       return tickModes.AUTO;
-    }
-
-    /**
-     * @param  {Number} time
-     * @return {Number}
-     */
-    computeDeltaTime(time) {
-      const delta = time - this._lastTime;
-      this.deltaTime = delta;
-      this._lastTime = time;
-      return delta;
     }
 
   }
@@ -2531,7 +2671,7 @@
 
   /**
    * @typedef AdditiveAnimation
-   * @property {Number} duration
+   * @property {Number} _duration
    * @property {Number} _offset
    * @property {Number} _delay
    * @property {Tween} _head
@@ -2574,28 +2714,6 @@
     render(animation, 1, 1, 0, tickModes.FORCE);
   };
 
-  /**
-   * @return {AdditiveAnimation}
-   */
-  const addAdditiveAnimation = () => {
-    let animation = additive.animation;
-    if (!animation) {
-      animation = {
-        duration: minValue,
-        computeDeltaTime: noop,
-        _offset: 0,
-        _delay: 0,
-        _head: null,
-        _tail: null,
-        // Blend tweens need the general loop and a progress per tween, so both render shortcuts stay off.
-        _hasSharedProgress: false,
-        _hasSimpleTweens: false,
-      };
-      additive.animation = animation;
-    }
-    return animation;
-  };
-
   /** @param {Tween} tween */
   const addAdditiveTween = tween => {
     let properties = additiveLookups.get(tween.target);
@@ -2603,7 +2721,18 @@
       properties = {};
       additiveLookups.set(tween.target, properties);
     }
-    const animation = addAdditiveAnimation();
+    if (!additive.animation) additive.animation = {
+      _duration: minValue,
+      _offset: 0,
+      _delay: 0,
+      _head: null,
+      _tail: null,
+      // Blend tweens need the general loop and a progress per tween, so both render shortcuts stay off.
+      _hasSharedProgress: false,
+      _hasSimpleTweens: false,
+    };
+    /** @type {AdditiveAnimation} */
+    const animation = additive.animation;
     let lookupTween = properties[tween.property];
     if (!lookupTween) {
       lookupTween = { ...tween };
@@ -2667,8 +2796,9 @@
 
   
 
-  const engineTickMethod = /*#__PURE__*/ (() => isBrowser ? requestAnimationFrame : setImmediate)();
-  const engineCancelMethod = /*#__PURE__*/ (() => isBrowser ? cancelAnimationFrame : clearImmediate)();
+  /** @type {(callback: (timestamp?: Number) => void, delay?: Number) => Number|NodeJS.Timeout} */
+  const engineTickMethod = /*#__PURE__*/ (() => isBrowser ? requestAnimationFrame : setTimeout)();
+  const engineCancelMethod = /*#__PURE__*/ (() => isBrowser ? cancelAnimationFrame : clearTimeout)();
 
   class Engine extends Clock {
 
@@ -2679,28 +2809,38 @@
       this.pauseOnDocumentHidden = true;
       /** @type {DefaultsParams} */
       this.defaults = defaults;
-      // this.paused = isBrowser && doc.hidden ? true  : false;
-      this.paused = true;
-      /** @type {Number|NodeJS.Immediate} */
+      this.paused = false;
+      /** @type {Number|NodeJS.Timeout} */
       this.reqId = 0;
+      /** @type {Number} */
+      this._lastTime = initTime;
+      /** @type {Number} */
+      this._lastStartTime = initTime;
+      /** @type {Boolean} */
+      this._ticking = false;
     }
 
-    update() {
-      const time = this._currentTime = now();
-      if (this.requestTick(time)) {
-        this.computeDeltaTime(time);
-        const engineSpeed = this._speed;
+    /** @param {Number} [time] A timestamp of the performance.now() clock, like the one of requestAnimationFrame */
+    update(time = now()) {
+      const period = time - this._currentTime;
+      this._currentTime = time;
+      if (this.requestTick(time, period)) {
+        // Hold the timers that started from the host clock after the timestamp of this frame, so the frame does not move them back.
+        if (time < this._lastStartTime) holdLateTimers(time);
+        const engineDeltaTime = this._deltaTime = time - this._lastTime;
+        this._lastTime = time;
         const engineFps = this._fps;
+        this._ticking = true;
         let activeTickable = /** @type {Tickable} */(this._head);
         while (activeTickable) {
           const nextTickable = activeTickable._next;
           if (!activeTickable.paused) {
             tick(
               activeTickable,
-              (time - activeTickable._startTime) * activeTickable._speed * engineSpeed,
+              (time - activeTickable._startTime) * activeTickable._speed * this._speed,
               0, // !muteCallbacks
               0, // !internalRender
-              activeTickable._fps < engineFps ? activeTickable.requestTick(time) : tickModes.AUTO
+              activeTickable._fps < engineFps ? activeTickable.requestTick(time, engineDeltaTime) : tickModes.AUTO
             );
           } else {
             removeChild(this, activeTickable);
@@ -2713,28 +2853,27 @@
           activeTickable = nextTickable;
         }
         additive.update();
+        this._ticking = false;
       }
     }
 
     wake() {
-      if (this.useDefaultMainLoop && !this.reqId) {
-        // Imediatly request a tick to update engine._lastTickTime and get accurate offsetPosition calculation in timer.js
-        this.requestTick(now());
-        this.reqId = engineTickMethod(tickEngine);
+      if (this.useDefaultMainLoop && !this.reqId && !this.paused) {
+        // Immediately request a tick to update engine._lastTickTime and get accurate _offset calculation in timer.js
+        this.requestTick(this._currentTime = now());
+        this.reqId = engineTickMethod(wakeEngine);
       }
       return this;
     }
 
     pause() {
-      if (!this.reqId) return;
       this.paused = true;
-      engineCancelMethod(/** @type {NodeJS.Immediate & Number} */(this.reqId));
+      engineCancelMethod(/** @type {NodeJS.Timeout & Number} */(this.reqId));
       this.reqId = 0;
       return this;
     }
 
     resume() {
-      if (!this.paused) return;
       this.paused = false;
       forEachChildren(this, (/** @type {Tickable} */child) => child.resetTime());
       return this.wake();
@@ -2742,14 +2881,17 @@
 
     // Getter and setter for speed
     get speed() {
-      return this._speed * (globals.timeScale === 1 ? 1 : K);
+      return this._speed;
     }
 
     set speed(playbackRate) {
-      const speed = playbackRate * globals.timeScale;
-      if (this._speed === speed) return;
+      // Hold the timers with minValue at a speed of 0, a division by 0 gives them a NaN time.
+      const speed = +playbackRate || minValue;
+      const previousSpeed = this._speed;
+      if (previousSpeed === speed) return;
       this._speed = speed;
-      forEachChildren(this, (/** @type {Tickable} */child) => child.speed = child._speed);
+      // Keep each timer at the time of its last render, like the speed setter of the timer.
+      forEachChildren(this, (/** @type {Tickable} */child) => child._startTime += child._currentTime * (1 / previousSpeed - 1 / speed) / child._speed);
     }
 
     // Getter and setter for timeUnit
@@ -2758,16 +2900,11 @@
     }
 
     set timeUnit(unit) {
-      const secondsScale = 0.001;
-      const isSecond = unit === 's';
-      const newScale = isSecond ? secondsScale : 1;
-      if (globals.timeScale !== newScale) {
-        globals.timeScale = newScale;
-        globals.tickThreshold = 200 * newScale;
-        const scaleFactor = isSecond ? secondsScale : K;
+      const timeScale = unit === 's' ? K : 1;
+      if (globals.timeScale !== timeScale) {
         /** @type {Number} */
-        (this.defaults.duration) *= scaleFactor;
-        this._speed *= scaleFactor;
+        (this.defaults.duration) *= globals.timeScale / timeScale;
+        globals.timeScale = timeScale;
       }
     }
 
@@ -2794,28 +2931,49 @@
     return engine;
   })();
 
-  const tickEngine = () => {
+  /** @param {Number} time */
+  const holdLateTimers = time => {
+    for (let child = /** @type {Tickable} */(engine._head); child; child = /** @type {Tickable} */(child._next)) {
+      const timeToLastRender = child._currentTime / (child._speed * engine._speed);
+      if (time < child._startTime + timeToLastRender) child._startTime = time - timeToLastRender;
+    }
+  };
+
+  // Render at the requestAnimationFrame timestamp, the time of the display frame, so each step follows the display and not the work that runs before this callback.
+  /** @param {Number} [timestamp] */
+  const tickEngine = timestamp => {
     if (engine._head) {
-      engine.reqId = engineTickMethod(tickEngine);
-      engine.update();
+      // Wait one engine frame in Node, which has no display to wait for, requestAnimationFrame ignores the delay.
+      engine.reqId = engineTickMethod(tickEngine, K / engine._fps);
+      engine.update(timestamp);
     } else {
       engine.reqId = 0;
     }
+  };
+
+  // Start the frame slots with no previous tick and the delta one frame before the first frame after a wake, so that frame ticks,
+  // starts a new frame slot, and measures one frame instead of the time the engine slept.
+  /** @param {Number} [time] */
+  const wakeEngine = (time = now()) => {
+    // Hold a frame that started before the wake at the time of the wake, its timestamp moves the resumed timers back.
+    if (time < engine._currentTime) time = engine._currentTime;
+    engine._lastTickTime = -Infinity;
+    engine._lastTime = time - engine._deltaTime;
+    tickEngine(time);
   };
 
   
 
   /**
    * @param  {Tween} tween
-   * @return {Tween} The first keyframe of the property of the tween in its animation
+   * @return {Tween} The first keyframe that plays the property of the tween in its animation, a muted keyframe does not play
    */
   const getFirstKeyframe = tween => {
-    let prevKeyframe = tween._prev;
-    while (prevKeyframe && prevKeyframe.target === tween.target && prevKeyframe.property === tween.property) {
-      tween = prevKeyframe;
-      prevKeyframe = tween._prev;
+    let firstKeyframe = tween;
+    for (let keyframe = tween._prev; keyframe && keyframe.target === tween.target && keyframe.property === tween.property; keyframe = keyframe._prev) {
+      if (keyframe._composition !== compositionTypes.muted) firstKeyframe = keyframe;
     }
-    return tween;
+    return firstKeyframe;
   };
 
   /**
@@ -2848,7 +3006,7 @@
     const sibling = lookups[property];
     const timeline = animation.parent;
     if (!sibling || !timeline || sibling.parent.parent !== timeline) return sibling;
-    return lookups[property] = /** @type {Timeline} */(timeline).getPreviousSibling(sibling, animation, tweenStartTime);
+    return lookups[property] = /** @type {Timeline} */(timeline).getSiblingAtCut(sibling, animation, tweenStartTime);
   };
 
   /**
@@ -2902,14 +3060,14 @@
 
         } else if (timeline && timeline === prevAnimation.parent) {
 
-          /** @type {Timeline} */(timeline).composeTween(tween, prevSibling, tweenStartTime);
+          /** @type {Timeline} */(timeline).addTakeover(tween, prevSibling, tweenStartTime);
 
         } else {
 
           // Replace for good a previous tween outside a common timeline, if it can still play when the new one is created.
           const previous = prevAnimation.parent || prevAnimation;
-          const previousEndTime = previous._offset + (previous._delay + previous.duration) / previous._speed;
-          if (round$1(previousEndTime - (timeline || animation)._offset, 12) > 0) {
+          const previousEndTime = previous._offset + (previous._delay + previous._duration) / previous._speed;
+          if (round$1(previousEndTime - (timeline || animation)._offset, 7) > 0) {
             overrideTween(prevSibling);
             if (!hasRenderingTweens(previous)) previous.cancel();
           }
@@ -2931,7 +3089,7 @@
   /**
    * @param  {Tween} tween
    */
-  const removeTweenSliblings = tween => {
+  const removeTweenSiblings = tween => {
     const tweenComposition = tween._composition;
     if (tweenComposition === compositionTypes.replace) {
       const tweenProperty = tween.property;
@@ -2960,8 +3118,8 @@
         if (!propertyName || sanitizePropertyName(propertyName, tweenTarget, tweenType) === tweenName) {
           // Removes the tween from the selected animation
           removeChild(animation, tween);
-          // Detach the tween from its siblings to make sure blended tweens are correctlly removed
-          removeTweenSliblings(tween);
+          // Detach the tween from its siblings to make sure blended tweens are correctly removed
+          removeTweenSiblings(tween);
           tweensMatchesTargets = true;
         }
       }
@@ -2981,31 +3139,29 @@
     const parent = /** @type {Renderable|typeof engine} **/(renderable ? renderable : engine);
     let removeMatches;
     if (parent._hasChildren) {
-      let iterationDuration = 0;
+      let duration = 0, hasRemoved = false;
       forEachChildren(parent, (/** @type {Renderable} */child) => {
         if (!child._hasChildren) {
           removeMatches = removeTargetsFromJSAnimation(targetsSet, /** @type {JSAnimation} */(child), propertyName);
+          if (removeMatches) hasRemoved = true;
           // Remove the child from its parent if no tweens and no children left after the removal
           if (removeMatches && !child._head) {
             child.cancel();
             removeChild(parent, child);
-          } else {
-            // Calculate the new iterationDuration value to handle onComplete with last child in render()
-            const childTLOffset = child._offset + child._delay;
-            const childDur = childTLOffset + child.duration;
-            if (childDur > iterationDuration) {
-              iterationDuration = childDur;
-            }
+            return;
           }
         } else if (child._head) {
           removeTargetsFromRenderable(targetsSet, child, propertyName);
         } else {
           child._hasChildren = false;
         }
+        const end = child._offset + child._delay + child._duration;
+        if (end > duration) duration = end;
       }, true);
-      // Update iterationDuration value to handle onComplete with last child in render()
-      if (!isUnd(/** @type {Renderable} */(parent).iterationDuration)) {
-        /** @type {Renderable} */(parent).iterationDuration = iterationDuration;
+      // Update the durations of a timeline to handle onComplete with last child in render()
+      if (!isUnd(/** @type {Renderable} */(parent)._iterationDuration)) {
+        const timeline = /** @type {Timeline} */(parent);
+        hasRemoved ? timeline.updateDurationAndTakeovers(duration) : timeline.updateDuration(duration);
       }
     } else {
       removeMatches = removeTargetsFromJSAnimation(
@@ -3013,6 +3169,7 @@
         /** @type {JSAnimation} */(parent),
         propertyName
       );
+      if (removeMatches && /** @type {Renderable} */(parent).parent) /** @type {Renderable} */(parent).parent.updateDurationAndTakeovers();
     }
     if (removeMatches && !parent._head) {
       parent._hasChildren = false;
@@ -3030,21 +3187,24 @@
 
   /**
    * @param  {Timer} timer
-   * @return {Timer}
+   * @param  {Boolean} softReset
+   * @param  {Boolean} [isPastEnd] A child of a timeline that starts reversed starts past its end
    */
-  const resetTimerProperties = timer => {
+  const resetTimerProperties = (timer, softReset, isPastEnd = false) => {
+    // Hold the clock at the end at most, the internal render wrote no value, so the next render writes the end values.
+    if (softReset) timer._currentTime = min(timer._currentTime, timer._duration);
+    if (isPastEnd) timer._currentTime = timer._duration;
     timer.paused = true;
-    timer.began = false;
-    timer.completed = false;
-    return timer;
+    timer.began = timer.completed = isPastEnd;
+    // Clear the move of the reset render, so a reset timer reads the deltaTime of a new one until its next update.
+    timer._deltaTime = 0;
   };
 
   /**
    * @param  {Timer} timer
-   * @return {Timer}
    */
   const reviveTimer = timer => {
-    if (!timer._cancelled) return timer;
+    if (!timer._cancelled) return;
     if (timer._hasChildren) {
       forEachChildren(timer, reviveTimer);
       /** @type {Timeline} */(timer).rebuildTakeovers();
@@ -3064,7 +3224,55 @@
       });
     }
     timer._cancelled = 0;
-    return timer;
+  };
+
+  /**
+   * @template {Timer} T
+   * @param  {T} timer
+   * @param  {Number} time
+   * @param  {Boolean|Number} muteCallbacks
+   * @param  {Boolean|Number} internalRender
+   * @return {T}
+   */
+  const seekTimer = (timer, time, muteCallbacks, internalRender) => {
+    // Recompose the tween siblings in case the timer has been cancelled
+    reviveTimer(timer);
+    // If you seek a completed animation, otherwise the next play will starts at 0
+    // Keep it completed on a seek that stays at or past the end, so onComplete does not run again.
+    if (time < timer._duration) timer.completed = false;
+    const isPaused = timer.paused;
+    timer.paused = true;
+    // Give a child that seeks alone the properties that it owns at this time in its timeline.
+    if (timer.parent && !internalRender) /** @type {Timeline} */(timer.parent).updateTakeovers(timer._offset + (time + timer._delay) / timer._speed);
+    // timer, time, muteCallbacks, internalRender, tickMode
+    tick(timer, time, ~~muteCallbacks, ~~internalRender, tickModes.AUTO);
+    return isPaused ? timer : timer.resume();
+  };
+
+  /**
+   * Stretches the timer to a duration in ms, a timeline scales the position of its children itself.
+   * @param  {Timer} timer
+   * @param  {Number} duration
+   * @return {Number|undefined} The time scale when the duration changed
+   */
+  const stretchTimer = (timer, duration) => {
+    const currentDuration = timer._duration;
+    const normalizedDuration = normalizeTime(duration);
+    if (currentDuration === normalizedDuration) return;
+    // Scale by the duration before rounding, so a child scales its delay like its parent instead of like its rounded duration.
+    const timeScale = duration / currentDuration;
+    const count = timer.iterationCount;
+    timer._duration = normalizedDuration;
+    // Move the clock of a playing timer to its scaled time.
+    timer._startTime -= timer._currentTime * (timeScale - 1) / (timer._speed * engine._speed);
+    // Scale the time of the last render, so the next render compares times of the same scale.
+    // Divide by the old duration first, so a time at the end gives the rounded new end exactly.
+    timer._currentTime = timer._currentTime / currentDuration * normalizedDuration;
+    timer._delay = roundTime(timer._delay * timeScale);
+    timer._loopDelay = roundTime(timer._loopDelay * timeScale);
+    // Derive the iteration from the new total, a scale on each stretch accumulates drift like 23300.00000000001.
+    timer._iterationDuration = count === 1 ? normalizedDuration : normalizeTime(count > 1 && count < Infinity ? (normalizedDuration + timer._loopDelay) / count - timer._loopDelay : timer._iterationDuration * timeScale);
+    return timeScale;
   };
 
   let timerId = 0;
@@ -3115,26 +3323,19 @@
 
       const timerInitTime = parent ? 0 : engine._lastTickTime;
       const timerDefaults = parent ? parent.defaults : globals.defaults;
-      const timerDelay = /** @type {Number} */(isFnc(delay) || isUnd(delay) ? timerDefaults.delay : +delay);
-      const timerDuration = isFnc(duration) || isUnd(duration) ? Infinity : +duration;
+      const timerDelay = toMs(/** @type {Number} */(isFnc(delay) || isUnd(delay) ? timerDefaults.delay : +delay));
+      const timerDuration = isFnc(duration) || isUnd(duration) ? Infinity : toMs(+duration);
       const timerLoop = setValue(loop, timerDefaults.loop);
-      const timerLoopDelay = setValue(loopDelay, timerDefaults.loopDelay);
+      const timerLoopDelay = toMs(setValue(loopDelay, timerDefaults.loopDelay));
       let timerIterationCount = timerLoop === true ||
                                 timerLoop === Infinity ||
                                 /** @type {Number} */(timerLoop) < 0 ? Infinity :
                                 /** @type {Number} */(timerLoop) + 1;
 
-      let offsetPosition = 0;
-
-      if (parent) {
-        offsetPosition = parentPosition;
-      } else {
-        // Make sure to tick the engine once if not currently running to get up to date engine._lastTickTime
-        // to avoid big gaps with the following offsetPosition calculation
-        if (!engine.reqId) engine.requestTick(now());
-        // Make sure to scale the offset position with globals.timeScale to properly handle seconds unit
-        offsetPosition = (engine._lastTickTime - engine._startTime) * globals.timeScale;
-      }
+      // Make sure to tick the engine once if not currently running to get up to date engine._lastTickTime
+      // to avoid big gaps with the following _offset calculation
+      // Skip it with useDefaultMainLoop off, the tick takes the frame slot of the next engine.update call.
+      if (!parent && engine.useDefaultMainLoop && !engine.reqId) engine.requestTick(now());
 
       // Timer's parameters
       /** @type {String|Number} */
@@ -3142,7 +3343,7 @@
       /** @type {Timeline} */
       this.parent = parent;
       // Total duration of the timer
-      this.duration = clampInfinity(((timerDuration + timerLoopDelay) * timerIterationCount) - timerLoopDelay) || minValue;
+      this._duration = getTotalDuration(timerDuration, timerLoopDelay, timerIterationCount);
       /** @type {Boolean} */
       this.backwards = false;
       /** @type {Boolean} */
@@ -3168,18 +3369,20 @@
       // Swap the callbacks for noop once so render and pause never test a mute flag.
       if (this.muted) this.onBegin = this.onBeforeUpdate = this.onUpdate = this.onLoop = this.onPause = this.onComplete = noop;
       /** @type {Number} */
-      this.iterationDuration = timerDuration; // Duration of one loop
+      this._iterationDuration = timerDuration; // Duration of one loop
       /** @type {Number} */
       this.iterationCount = timerIterationCount; // Number of loops
       /** @type {Boolean|ScrollObserver} */
       this._autoplay = parent ? false : setValue(autoplay, timerDefaults.autoplay);
       /** @type {Number} */
-      this._offset = offsetPosition;
+      this._offset = parent ? parentPosition : engine._lastTickTime - engine._startTime;
       /** @type {Number} */
       this._delay = timerDelay;
       /** @type {Number} */
       this._loopDelay = timerLoopDelay;
+      // Start _iterationTime as a double like _currentTime, a timer then keeps its class at its first decimal time.
       /** @type {Number} */
+      this._iterationTime = -0;
       this._iterationTime = 0;
       /** @type {Number} */
       this._currentIteration = 0; // Current loop index
@@ -3221,27 +3424,32 @@
       cancelled ? this.cancel() : this.reset(true).play();
     }
 
+    get duration() {
+      return fromMs(this._duration);
+    }
+
+    get iterationDuration() {
+      return fromMs(this._iterationDuration);
+    }
+
     get currentTime() {
-      return clamp$1(round$1(this._currentTime, globals.precision), -this._delay, this.duration);
+      return fromMs(clamp$1(round$1(this._currentTime, 0), min(-this._delay, 0), this._duration));
     }
 
     set currentTime(time) {
-      const paused = this.paused;
-      // Pausing the timer is necessary to avoid time jumps on a running instance
-      this.pause().seek(+time);
-      if (!paused) this.resume();
+      this.seek(+time);
     }
 
     get iterationCurrentTime() {
-      return clamp$1(round$1(this._iterationTime, globals.precision), 0, this.iterationDuration);
+      return fromMs(clamp$1(round$1(this._iterationTime, 0), 0, this._iterationDuration));
     }
 
     set iterationCurrentTime(time) {
-      this.currentTime = (this.iterationDuration * this._currentIteration) + time;
+      this.currentTime = fromMs((this._iterationDuration + this._loopDelay) * this._currentIteration) + time;
     }
 
     get progress() {
-      return clamp$1(round$1(this._currentTime / this.duration, 10), 0, 1);
+      return clamp$1(round$1(this._currentTime / this._duration, 10), 0, 1);
     }
 
     set progress(progress) {
@@ -3249,7 +3457,7 @@
     }
 
     get iterationProgress() {
-      return clamp$1(round$1(this._iterationTime / this.iterationDuration, 10), 0, 1);
+      return clamp$1(round$1(this._iterationTime / this._iterationDuration, 10), 0, 1);
     }
 
     set iterationProgress(progress) {
@@ -3261,7 +3469,7 @@
     }
 
     set currentIteration(iterationCount) {
-      this.currentTime = (this.iterationDuration * clamp$1(+iterationCount, 0, this.iterationCount - 1));
+      this.currentTime = fromMs((this._iterationDuration + this._loopDelay) * clamp$1(+iterationCount, 0, this.iterationCount - 1));
     }
 
     get reversed() {
@@ -3277,8 +3485,10 @@
     }
 
     set speed(playbackRate) {
+      const previousSpeed = this._speed;
       super.speed = playbackRate;
-      this.resetTime();
+      // Keep a running timer at the time of its last render, a start from the host clock loses the time since that render.
+      if (this._running) this._startTime += this._currentTime * (1 / previousSpeed - 1 / this._speed) / engine._speed;
     }
 
     /**
@@ -3290,17 +3500,10 @@
       reviveTimer(this);
       if (this._reversed && !this._reverse) this.reversed = false;
       // Rendering before updating the completed flag to prevent skips and to make sure the properties are not overridden
-      // Setting the iterationTime at the end to force the rendering to happend backwards, otherwise calling .reset() on Timelines might not render children in the right order
-      // NOTE: This is only required for Timelines and might be better to move to the Timeline class?
-      this._iterationTime = this.iterationDuration;
       // Set tickMode to tickModes.FORCE to force rendering
-      tick(this, 0, 1, ~~softReset, tickModes.FORCE);
+      tick(this, 0 - this._delay, 1, ~~softReset, tickModes.FORCE);
       // Reset timer properties after revive / render to make sure the props are not updated again
-      resetTimerProperties(this);
-      // Also reset children properties
-      if (this._hasChildren) {
-        forEachChildren(this, resetTimerProperties);
-      }
+      resetTimerProperties(this, softReset);
       return this;
     }
 
@@ -3314,7 +3517,7 @@
       // Manually calling .init() on timelines should render all children intial state
       // Forces all children to render once then render to 0 when reseted
       if (!internalRender && this._hasChildren) {
-        tick(this, this.duration, 1, ~~internalRender, tickModes.FORCE);
+        tick(this, this._duration - this._delay, 1, ~~internalRender, tickModes.FORCE);
       }
       this.reset(internalRender);
       // Make sure to set autoplay to false to child timers so it doesn't attempt to autoplay / link
@@ -3333,7 +3536,7 @@
       // TODO: See if we can safely use engine._lastTickTime here
       // if (!engine.reqId) engine.requestTick(now())
       // this._startTime = engine._lastTickTime - (this._currentTime + this._delay) * timeScale;
-      this._startTime = now() - (this._currentTime + this._delay) * timeScale;
+      this._startTime = now() - this._currentTime * timeScale;
       return this;
     }
 
@@ -3348,10 +3551,12 @@
     /** @return {this} */
     resume() {
       if (!this.paused) return this;
+      // Recompose the tween siblings of a cancelled timer before it plays again.
+      reviveTimer(this);
       this.paused = false;
-      // We can safely imediatly render a timer that has no duration and no children
-      if (this.duration <= minValue && !this._hasChildren) {
-        tick(this, minValue, 0, 0, tickModes.FORCE);
+      // We can safely immediately render a timer that has no duration and no children
+      if (this._duration <= minValue && this._delay <= 0 && !this._hasChildren) {
+        tick(this, minValue - this._delay, 0, 0, tickModes.FORCE);
       } else {
         if (!this._running) {
           addChild(engine, this, sortByPriority);
@@ -3361,6 +3566,8 @@
         this.resetTime();
         // Forces the timer to advance by at least one frame when the next tick occurs
         this._startTime -= 12;
+        // Record the engine time of this start, so the engine holds the timer on a frame with an earlier timestamp.
+        engine._lastStartTime = this._startTime + this._currentTime / (this._speed * engine._speed);
         engine.wake();
       }
       return this;
@@ -3378,25 +3585,16 @@
      * @return {this}
      */
     seek(time, muteCallbacks = 0, internalRender = 0) {
-      // Recompose the tween siblings in case the timer has been cancelled
-      reviveTimer(this);
-      // If you seek a completed animation, otherwise the next play will starts at 0
-      // Keep it completed on a seek that stays at or past the end, so onComplete does not run again.
-      if (time < this.duration) this.completed = false;
-      const isPaused = this.paused;
-      this.paused = true;
-      // Give a child that seeks alone the properties that it owns at this time in its timeline.
-      if (this.parent && !internalRender) /** @type {Timeline} */(this.parent).updateTakeovers(this._offset + (time + this._delay) / this._speed);
-      // timer, time, muteCallbacks, internalRender, tickMode
-      tick(this, time + this._delay, ~~muteCallbacks, ~~internalRender, tickModes.AUTO);
-      return isPaused ? this : this.resume();
+      return seekTimer(this, toMs(time), muteCallbacks, internalRender);
     }
 
     /** @return {this} */
     alternate() {
       const reversed = this._reversed;
       const count = this.iterationCount;
-      const duration = this.iterationDuration;
+      const duration = this._iterationDuration;
+      const timeScale = 1 / (this._speed * engine._speed);
+      const lastRenderTime = this._startTime + this._currentTime * timeScale;
       // Calculate the maximum iterations possible given the iteration duration
       const iterations = count === Infinity ? floor(maxValue / duration) : count;
       this._reversed = +(this._alternate && !(iterations % 2) ? reversed : !reversed);
@@ -3404,9 +3602,12 @@
         // Handle infinite loops to loop on themself
         this.iterationProgress = this._reversed ? 1 - this.iterationProgress : this.iterationProgress;
       } else {
-        this.seek((duration * iterations) - this._currentTime);
+        // Move to the mirrored iteration first, so the seek to the mirrored time does not read as a loop.
+        this._currentIteration = count - 1 - this._currentIteration;
+        seekTimer(this, this._duration - min(this._currentTime, this._duration), 0, 0);
       }
-      this.resetTime();
+      // Start the mirrored time at the time of the last render, so a turn between two frames loses no time.
+      this._startTime = lastRenderTime - this._currentTime * timeScale;
       return this;
     }
 
@@ -3431,7 +3632,7 @@
       if (this._hasChildren) {
         forEachChildren(this, (/** @type {Renderable} */child) => child.cancel(), true);
       } else {
-        forEachChildren(this, removeTweenSliblings);
+        forEachChildren(this, removeTweenSiblings);
       }
       this._cancelled = 1;
       // Pausing the timer removes it from the engine
@@ -3440,24 +3641,11 @@
 
     /**
      * @param  {Number} newDuration
-     * @param  {Boolean} [isParentStretch]
      * @return {this}
      */
-    stretch(newDuration, isParentStretch) {
-      const currentDuration = this.duration;
-      const normlizedDuration = normalizeTime(newDuration);
-      if (currentDuration === normlizedDuration) return this;
-      const timeScale = newDuration / currentDuration;
-      this.duration = normlizedDuration;
-      this.iterationDuration = normalizeTime(this.iterationDuration * timeScale);
-      // Scale the time of the last render, so the next render compares times of the same scale.
-      this._currentTime *= timeScale;
-      // Scale the position of a child of a stretched timeline, a timer that stretches alone keeps its start.
-      if (isParentStretch) this._offset *= timeScale;
-      this._delay *= timeScale;
-      this._loopDelay *= timeScale;
+    stretch(newDuration) {
       // Update the timeline of a child that stretches alone, a stretched timeline updates itself after its children.
-      if (this.parent && !isParentStretch) /** @type {Timeline} */(this.parent).updateStretchedChild();
+      if (!isUnd(stretchTimer(this, normalizeTime(toMs(newDuration)))) && this.parent) /** @type {Timeline} */(this.parent).updateDurationAndTakeovers();
       return this;
     }
 
@@ -3467,19 +3655,19 @@
      * @return {this}
      */
     revert(render = true) {
-      if (render) tick(this, 0, 1, 0, tickModes.AUTO);
+      if (render) tick(this, 0 - this._delay, 1, 0, tickModes.AUTO);
       const ap = /** @type {ScrollObserver} */(this._autoplay);
-      if (ap && ap.linked && ap.linked === this) ap.revert();
+      if (ap && ap.linked === this) ap.revert();
       return this.cancel();
     }
 
    /**
-     * Imediatly completes the timer, cancels it and triggers the onComplete callback
+     * Immediately completes the timer, cancels it and triggers the onComplete callback
      * @param  {Boolean|Number} [muteCallbacks]
      * @return {this}
      */
     complete(muteCallbacks = 0) {
-      return this.seek(this.duration, muteCallbacks).cancel();
+      return seekTimer(this, this._duration, muteCallbacks, 0).cancel();
     }
 
     // Define then as a getter so getCompletionThen can hide it during resolution without a field on each Timer.
@@ -3496,52 +3684,6 @@
    */
   const createTimer = parameters => new Timer(parameters, null, 0).init();
 
-  const angleUnitsMap = { 'deg': 1, 'rad': 180 / PI, 'turn': 360 };
-  const convertedValuesCache = {};
-
-  
-
-  /**
-   * @param  {DOMTarget} el
-   * @param  {Number} currentNumber
-   * @param  {String} currentUnit
-   * @param  {String} unit
-   * @param  {valueTypes} type
-   * @param  {Boolean} [force]
-   * @return {Number}
-   */
-  const convertValueUnit = (el, currentNumber, currentUnit, unit, type, force = false) => {
-    if (type === valueTypes.UNIT && currentUnit === unit) { // TODO: Check if checking against the same unit string is necessary
-      return currentNumber;
-    }
-    const cachedKey = currentNumber + currentUnit + unit;
-    const cached = convertedValuesCache[cachedKey];
-    if (!isUnd(cached) && !force) {
-      return cached;
-    } else {
-      let convertedValue;
-      if (currentUnit in angleUnitsMap) {
-        convertedValue = currentNumber * angleUnitsMap[currentUnit] / angleUnitsMap[unit];
-      } else {
-        const baseline = 100;
-        const tempEl = /** @type {DOMTarget} */(el.cloneNode());
-        const parentNode = el.parentNode;
-        const parentEl = (parentNode && (parentNode !== doc)) ? parentNode : doc.body;
-        parentEl.appendChild(tempEl);
-        const elStyle = tempEl.style;
-        elStyle.width = baseline + currentUnit;
-        const currentUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
-        elStyle.width = baseline + unit;
-        const newUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
-        const factor = currentUnitWidth / newUnitWidth;
-        parentEl.removeChild(tempEl);
-        convertedValue = factor * currentNumber;
-      }
-      convertedValuesCache[cachedKey] = convertedValue;
-      return convertedValue;
-    }
-  };
-
   
 
   /** @type {EasingFunction} */
@@ -3549,8 +3691,14 @@
 
   
 
-  /** @type {PowerEasing} */
-  const easeInPower = (p = 1.68) => t => pow(t, +p);
+  /**
+   * @param  {Number} p
+   * @return {EasingFunction}
+   */
+  const easeInPower = p => t => pow(t, p);
+
+  /** @type {EasingFunction} */
+  const easeInExpo = t => (pow(2, 10 * t) - 1) / 1023;
 
   /**
    * @callback EaseType
@@ -3560,10 +3708,34 @@
 
   /** @type {Record<String, EaseType>} */
   const easeTypes = {
-    in: easeIn => t => easeIn(t),
+    in: easeIn => easeIn,
     out: easeIn => t => 1 - easeIn(1 - t),
     inOut: easeIn => t => t < .5 ? easeIn(t * 2) / 2 : 1 - easeIn(t * -2 + 2) / 2,
     outIn: easeIn => t => t < .5 ? (1 - easeIn(1 - t * 2)) / 2 : (easeIn(t * 2 - 1) + 1) / 2,
+  };
+
+  // Keep the power eases on their own ease types, so their easeIn call sees one kind of ease and stays inlined.
+  // Call easeIn from one place in each type, V8 leaves one of two calls out of line and that call allocates its numbers.
+  /** @type {Record<String, EaseType>} */
+  const powerEaseTypes = {
+    in: easeIn => easeIn,
+    out: easeIn => t => 1 - easeIn(1 - t),
+    inOut: easeIn => t => {
+      const eased = easeIn(t < .5 ? t * 2 : t * -2 + 2);
+      return t < .5 ? eased / 2 : 1 - eased / 2;
+    },
+    outIn: easeIn => t => {
+      const eased = easeIn(t < .5 ? 1 - t * 2 : t * 2 - 1);
+      return t < .5 ? (1 - eased) / 2 : (eased + 1) / 2;
+    },
+  };
+
+  /** @type {Record<String, Number>} */
+  const powers = {
+    Quad: 2,
+    Cubic: 3,
+    Quart: 4,
+    Quint: 5,
   };
 
   /**
@@ -3576,21 +3748,15 @@
 
   /** @type {Record<String, EasingFunctionWithParams|EasingFunction>} */
   const easeInFunctions = {
-    [emptyString]: easeInPower,
-    Quad: easeInPower(2),
-    Cubic: easeInPower(3),
-    Quart: easeInPower(4),
-    Quint: easeInPower(5),
     /** @type {EasingFunction} */
     Sine: t => 1 - cos(t * halfPI),
     /** @type {EasingFunction} */
     Circ: t => 1 - sqrt(1 - t * t),
-    /** @type {EasingFunction} */
-    Expo: t => t ? pow(2, 10 * t - 10) : 0,
+    Expo: easeInExpo,
     /** @type {EasingFunction} */
     Bounce: t => {
       let pow2, b = 4;
-      while (t < ((pow2 = pow(2, --b)) - 1) / 11);
+      while (t < ((pow2 = pow(2, --b)) - 1) / 11 && b);
       return 1 / pow(4, 3 - b) - 7.5625 * pow((pow2 * 3 - 2) / 22 - t, 2);
     },
     /** @type {BackEasing} */
@@ -3601,7 +3767,7 @@
       const p = clamp$1(+period, minValue, 2);
       const s = (p / doublePI) * asin(1 / a);
       const e = doublePI / p;
-      return t => t === 0 || t === 1 ? t : -a * pow(2, -10 * (1 - t)) * sin(((1 - t) - s) * e);
+      return t => -a * easeInExpo(t) * sin(((1 - t) - s) * e);
     }
   };
 
@@ -3664,13 +3830,18 @@
     /** @type {Record<String, Function>} */
     const list = { linear: none, none: none };
     for (let type in easeTypes) {
+      const powerEaseType = powerEaseTypes[type];
+      // Wrap the factory eases for the editor, the wrapper runs at the call so the curve stays raw.
+      // Use the plain eases directly so they stay raw.
+      list[type] = makeTweakable('Ease', type, (p = 1.68) => powerEaseType(easeInPower(+p)));
+      for (let name in powers) {
+        list[type + name] = powerEaseType(easeInPower(powers[name]));
+      }
       for (let name in easeInFunctions) {
         const easeIn = easeInFunctions[name];
         const easeType = easeTypes[type];
-        // Wrap the factory eases for the editor, the wrapper runs at the call so the curve stays raw.
-        // Use the plain eases directly so they stay raw.
         list[type + name] = /** @type {EasingFunctionWithParams|EasingFunction} */(
-          name === emptyString || name === 'Back' || name === 'Elastic' ?
+          name === 'Back' || name === 'Elastic' ?
           makeTweakable('Ease', type + name, (a, b) => easeType(/** @type {EasingFunctionWithParams} */(easeIn)(a, b))) :
           easeType(/** @type {EasingFunction} */(easeIn))
         );
@@ -3680,7 +3851,7 @@
   })());
 
   /** @type {Record<String, EasingFunction>} */
-  const easesLookups = { linear: none, none: none };
+  const easesLookups = Object.create(null);
 
   /**
    * @param  {String} string
@@ -3688,51 +3859,43 @@
    */
   const parseEaseString = (string) => {
     if (easesLookups[string]) return easesLookups[string];
-    if (string.indexOf('(') <= -1) {
-      const hasParams = easeTypes[string] || string.includes('Back') || string.includes('Elastic');
-      const parsedFn = /** @type {EasingFunction} */(hasParams ? /** @type {EasingFunctionWithParams} */(eases[string])() : eases[string]);
-      return parsedFn ? easesLookups[string] = parsedFn : none;
-    } else {
-      const split = string.slice(0, -1).split('(');
-      const parsedFn = /** @type {EasingFunctionWithParams} */(eases[split[0]]);
-      return parsedFn ? easesLookups[string] = parsedFn(...split[1].split(',')) : none;
-    }
+    const split = string.slice(0, -1).split('(');
+    const hasParams = split.length > 1;
+    const name = hasParams ? split[0] : string;
+    const ease = Object.hasOwn(eases, name) && eases[name];
+    const isFactory = easeTypes[name] || name.includes('Back') || name.includes('Elastic');
+    if (!ease || hasParams && !isFactory) return none;
+    return easesLookups[string] = isFactory ? ease(...(hasParams ? split[1].split(',') : [])) : ease;
   };
-
-  const deprecated = ['steps(', 'irregular(', 'linear(', 'cubicBezier('];
 
   /**
    * @param  {EasingParam} ease
    * @return {EasingFunction}
    */
-  const parseEase = ease => {
-    if (isStr(ease)) {
-      for (let i = 0, l = deprecated.length; i < l; i++) {
-        if (stringStartsWith(ease, deprecated[i])) {
-          console.warn(`String syntax for \`ease: "${ease}"\` has been removed from the core and replaced by importing and passing the easing function directly: \`ease: ${ease}\``);
-          return none;
-        }
-      }
-    }
-    const easeFunc = isFnc(ease) ? ease : isStr(ease) ? parseEaseString(/** @type {String} */(ease)) : none;
-    return easeFunc;
-  };
+  const parseEase = ease => isFnc(ease) ? ease : isStr(ease) ? parseEaseString(/** @type {String} */(ease)) : none;
 
   
 
   // Use a named slot for inlineValueStore so numeric originals do not slow later updates.
   /** @type {InlineValueStore} */
   const inlineValueStore = Object.create(null);
-  // Seed value with noOriginalValueSymbol so revert leaves a property whose start value came from a sibling
-  // to that sibling instead of restoring undefined.
   inlineValueStore.value = noOriginalValueSymbol;
 
-  // Jump to the to value at any time past the start, floating point cannot resolve minValue after a delay
-  // so a ramp over a duration 0 tween stops short of the to value.
-  /** @type {EasingFunction} */
-  const jumpEase = t => t > 0 ? 1 : 0;
-
   let JSAnimationId = 0;
+
+  /**
+   * Divides the duration of an animation between its keyframes
+   * The last keyframe takes the rest, so the parts rounded to 7 decimals add up to the duration.
+   *
+   * @param {Number} duration
+   * @param {Number} index
+   * @param {Number} length
+   * @return {Number}
+   */
+  const getKeyframeDuration = (duration, index, length) => {
+    const part = duration / length;
+    return index < length - 1 ? part : duration - (length - 1) * fromMs(toMs(part));
+  };
 
   /**
    * @param {DurationKeyframes | PercentageKeyframes} keyframes
@@ -3782,21 +3945,21 @@
           if (isKey(name)) {
             let propArray = /** @type {Array} */(properties[name]);
             if (!propArray) propArray = properties[name] = [];
-            const duration = offset * totalDuration;
+            // End each keyframe on a rounded time, so the rounded durations add up to the total.
+            const duration = fromMs(toMs(offset * totalDuration));
             const length = propArray.length;
-            const prevKey = propArray[length - 1];
             const keyObj = { to: prop[name] };
             let durProgress = 0;
             for (let i = 0; i < length; i++) {
               durProgress += propArray[i].duration;
             }
             if (length === 1) {
-              keyObj.from = prevKey.to;
+              keyObj.from = propArray[0].to;
             }
             if (prop.ease) {
               keyObj.ease = prop.ease;
             }
-            keyObj.duration = duration - (length ? durProgress : 0);
+            keyObj.duration = duration - durProgress;
             propArray.push(keyObj);
           }
         }
@@ -3828,21 +3991,24 @@
   };
 
   /**
-   * Sets _hasSharedProgress and _hasSimpleTweens from the tween list.
+   * Ends each tween that ends with its iteration on the iteration duration, then sets _hasSharedProgress and _hasSimpleTweens from the tween list.
    * @param {JSAnimation} animation
+   * @param {Number} iterationDuration
    */
-  const classifyTweens = (animation) => {
+  const initTweens = (animation, iterationDuration) => {
     const head = animation._head;
     // Share the ease when every tween has one timing, the identity ease has no call to save.
-    // Shared progress holds while every tween keeps _changeDuration equal to _updateDuration,
-    // so the timeline composition clears it when it shortens one.
+    // Shared progress holds while every tween keeps _changeDuration equal to _updateDuration.
     let shared = !!(head && head._next && head._ease !== none);
     // Simple tweens lerp a number into a JavaScript object, directly or through an adapter setter, with no keyframe,
     // sibling or blend, so they take renderSimpleTweens and skip the gate clauses of the general loop.
     let simple = !!head;
     let previous = null;
     let tween = head;
-    while (tween && (shared || simple)) {
+    while (tween) {
+      // End a tween that ends with its iteration at the iteration duration itself, so a render at the duration gives its end value.
+      const duration = iterationDuration - tween._startTime;
+      if (tween._changeDuration === tween._updateDuration && abs(duration - tween._updateDuration) <= minValue) tween._changeDuration = tween._updateDuration = duration;
       if (shared && (
         tween._ease !== head._ease ||
         tween._startTime !== head._startTime ||
@@ -3860,6 +4026,70 @@
     }
     animation._hasSharedProgress = shared;
     animation._hasSimpleTweens = simple;
+  };
+
+  /**
+   * Stretches an animation, or a timer of a timeline, to a duration in ms and scales its tweens.
+   * @param  {JSAnimation|Timer} animation
+   * @param  {Number} duration
+   * @return {Number|undefined} The time scale when the duration changed
+   */
+  const stretchAnimation = (animation, duration) => {
+    const timeScale = stretchTimer(animation, duration);
+    if (!isUnd(timeScale)) forEachChildren(animation, (/** @type {Tween} */tween) => {
+      // Rounding is necessary here to minimize floating point errors
+      // Round the end of a tween and derive its durations from it, so a tween that ends with its iteration ends on the rounded iteration duration.
+      const startTime = roundTime(tween._startTime * timeScale);
+      tween._updateDuration = roundTime((tween._startTime + tween._updateDuration) * timeScale) - startTime || minValue;
+      tween._changeDuration = roundTime((tween._startTime + tween._changeDuration) * timeScale) - startTime || minValue;
+      tween._currentTime *= timeScale;
+      tween._startTime = startTime;
+      tween._keyStart = roundTime(tween._keyStart * timeScale);
+      tween._keyEnd = roundTime(tween._keyEnd * timeScale);
+    });
+    return timeScale;
+  };
+
+  /**
+   * Resolves the function-based values of an animation again.
+   * @param {JSAnimation} animation
+   */
+  const refreshTweens = animation => {
+    forEachChildren(animation, (/** @type {Tween} */tween) => {
+      const toFunc = tween._toFunc;
+      const fromFunc = tween._fromFunc;
+      // Treat noop as a literal start value so only a real _fromFunc runs again.
+      const hasFromFunc = fromFunc && fromFunc !== noop;
+      if (toFunc || hasFromFunc) {
+        // Set NaN so the tween writes its new values at the next render.
+        tween._currentTime = NaN;
+        // When only toFunc exists, get from value from target
+        setFromValue(tween, hasFromFunc ? fromFunc() : getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType));
+        if (toFunc) {
+          const computedToValue = toFunc();
+          const toValue = isObj(computedToValue) && !isUnd(computedToValue.to) ? computedToValue.to : computedToValue;
+          if (isArr(toValue)) {
+            const { t, n, u, o, d } = decomposeRawValue(toValue[0]);
+            let number = n;
+            if (u !== tween._unit && tween.target[isDomSymbol]) {
+              number = convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true);
+            }
+            tween._fromNumbers = cloneArray(d);
+            tween._fromNumber = o ? getRelativeValue(tween._fromNumber, number, o) : number;
+            decomposeRawValue(toValue[1]);
+          } else {
+            decomposeRawValue(toValue);
+          }
+          const { d, s, o, n } = decomposedOriginalValue;
+          tween._toNumbers = cloneArray(d);
+          tween._strings = cloneArray(s);
+          // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
+          tween._toNumber = o ? getRelativeValue(tween._fromNumber, n, o) : n;
+        }
+      }
+    });
+    // This forces setter animations to render once
+    if (animation._duration === minValue) animation.restart();
   };
 
   class JSAnimation extends Timer {
@@ -3919,6 +4149,9 @@
       const animEase = setValue(ease, animDefaults.ease);
       const animPlaybackEase = setValue(playbackEase, animDefaults.playbackEase);
       const parsedAnimPlaybackEase = animPlaybackEase ? parseEase(animPlaybackEase) : null;
+      // Set the playback ease before the tweens, the timeline reads it to compose them.
+      /** @type {EasingFunction} */
+      this._ease = parsedAnimPlaybackEase;
       const hasSpring = !isUnd(/** @type {Spring} */(animEase).ease);
       const tEasing = hasSpring ? /** @type {Spring} */(animEase).ease : setValue(ease, parsedAnimPlaybackEase ? 'linear' : animDefaults.ease);
       const tDuration = hasSpring ? /** @type {Spring} */(animEase).settlingDuration : setValue(duration, animDefaults.duration);
@@ -4011,15 +4244,23 @@
               // Standalone animations only pass prevTween when the property has multiple keyframes
               const tailTween = tweenComposition !== compositionTypes.none ? getReplaceLookups(target)[propName] : null;
               const prevSiblingTween = parent && tailTween && tailTween.parent.parent === parent ? tailTween : prevTween;
-              // Sample the previous child at the position of the new one, a function value can read its value.
-              if (prevSiblingTween && prevSiblingTween !== prevTween && prevSiblingTween.parent !== this) parent.sampleChild(prevSiblingTween.parent, this, this._offset);
+              // Sample the previous child where the tween starts, before its delay for a delay function and with it for the value functions.
+              const isSampled = prevSiblingTween && prevSiblingTween.parent !== this;
+              let sampledTime = isSampled ? parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime) : NaN;
+              // Default delay value should only be applied to the first tween
+              let tweenDelay = toMs(getFunctionValue(setValue(key?.delay, (!tweenIndex ? tDelay : 0)), target, ti, tl, prevSiblingTween));
+              if (isSampled) sampledTime = parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime + tweenDelay, sampledTime);
               const rawToValue = isFirstFrameValues ? firstToValue : key ? key.to : keyframe;
               let toFunc = isFirstFrameValues ? null : getValueResolver(rawToValue, target, ti, tl, prevSiblingTween);
-              const computedToValue = toFunc ? toFunc() : rawToValue;
+              let computedToValue = toFunc ? toFunc() : rawToValue;
 
               let tweenToValue;
               // Allows function based values to return an object syntax value ({to: v})
               if (!isFirstFrameValues && isObj(computedToValue) && !isUnd(computedToValue.to)) {
+                // Keep the delay read before the call when the keyframe sets none, so a delay function runs once.
+                tweenDelay = isUnd(computedToValue.delay) && isUnd(key?.delay) ? tweenDelay : toMs(getFunctionValue(setValue(computedToValue.delay, !tweenIndex ? tDelay : 0), target, ti, tl, prevSiblingTween));
+                // Sample again at the delay of the object, and call the function again when the sample moves.
+                if (isSampled && parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime + tweenDelay, sampledTime) !== sampledTime && toFunc) computedToValue = toFunc();
                 key = computedToValue;
                 tweenToValue = computedToValue.to;
               } else {
@@ -4036,20 +4277,18 @@
               const hasSpring = !isUnd(keyEasing) && !isUnd(/** @type {Spring} */(keyEasing).ease);
               const tweenEasing = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
               // Calculate default individual keyframe duration by dividing the tl of keyframes
-              const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing).settlingDuration : getFunctionValue(setValue(key?.duration, (l > 1 ? getFunctionValue(tDuration, target, ti, tl, prevSiblingTween) / l : tDuration)), target, ti, tl, prevSiblingTween);
-              // Default delay value should only be applied to the first tween
-              const tweenDelay = getFunctionValue(setValue(key?.delay, (!tweenIndex ? tDelay : 0)), target, ti, tl, prevSiblingTween);
+              const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing)._settlingDuration : toMs(getFunctionValue(setValue(key?.duration, (l > 1 ? getKeyframeDuration(getFunctionValue(tDuration, target, ti, tl, prevSiblingTween), tweenIndex, l) : tDuration)), target, ti, tl, prevSiblingTween));
               // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
               const tweenModifier = key?.modifier || tModifier;
-              const hasFromvalue = !isUnd(tweenFromValue);
+              const hasFromValue = !isUnd(tweenFromValue);
               const hasToValue = isFirstFrameValues || !isUnd(tweenToValue);
               const isFromToArray = isArr(tweenToValue);
-              const isFromToValue = isFirstFrameValues || isFromToArray || (hasFromvalue && hasToValue);
+              const isFromToValue = isFirstFrameValues || isFromToArray || (hasFromValue && hasToValue);
               // prevTween skips muted keyframes, so only the index tells a first keyframe from a later one.
               const tweenStartTime = tweenIndex ? lastTweenChangeEndTime + tweenDelay : tweenDelay;
 
               // Force a onRender callback if the animation contains at least one from value and autoplay is set to false
-              if (!shouldTriggerRender && !tweenMuted && (hasFromvalue || isFromToArray || isFirstFrameValues)) shouldTriggerRender = 1;
+              if (!shouldTriggerRender && !tweenMuted && (hasFromValue || isFromToArray || isFirstFrameValues)) shouldTriggerRender = 1;
 
               let prevSibling = prevTween;
               if (!prevTween && tweenComposition !== compositionTypes.none) prevSibling = getPreviousSibling(target, propName, this, tweenStartTime);
@@ -4081,7 +4320,6 @@
                 const originalValue = prevTween ? undefined : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
                 if (!prevTween) {
                   inlineValue = inlineValueStore.value;
-                  inlineValueStore.value = noOriginalValueSymbol;
                 }
                 if (fromType === valueTypes.NUMBER) {
                   if (!prevSibling) decomposeRawValue(originalValue);
@@ -4101,12 +4339,11 @@
                   const originalValue = useSibling ? prevSibling._value : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
                   if (!useSibling) {
                     inlineValue = inlineValueStore.value;
-                    inlineValueStore.value = noOriginalValueSymbol;
                   }
                   decomposeRawValue(originalValue);
                 }
                 ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposedOriginalValue);
-                if (hasFromvalue) {
+                if (hasFromValue) {
                   decomposeRawValue(tweenFromValue);
                 } else if (prevTween) {
                   decomposeTweenValue(prevTween);
@@ -4116,7 +4353,6 @@
                   const originalValue = useSibling ? prevSibling._value : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
                   if (!useSibling) {
                     inlineValue = inlineValueStore.value;
-                    inlineValueStore.value = noOriginalValueSymbol;
                   }
                   decomposeRawValue(originalValue);
                 }
@@ -4129,7 +4365,6 @@
                 if (!prevSibling) {
                   const originalValue = getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
                   inlineValue = inlineValueStore.value;
-                  inlineValueStore.value = noOriginalValueSymbol;
                   originalNumber = decomposeRawValue(originalValue).n;
                 } else {
                   originalNumber = prevSibling._toNumber;
@@ -4141,7 +4376,7 @@
                 toNumber = getRelativeValue(fromNumber, toNumber, toOperator);
               }
 
-              // Values omogenisation in cases of type difference between "from" and "to"
+              // Values homogenization in cases of type difference between "from" and "to"
               if (fromType !== toType) {
                 if (fromType === valueTypes.COMPLEX || toType === valueTypes.COMPLEX) {
                   if (fromType === valueTypes.COMPLEX) {
@@ -4189,14 +4424,13 @@
 
               // Tween factory
 
-              // Rounding is necessary here to minimize floating point errors when working in seconds
-              const tweenUpdateDuration = round$1(+tweenDuration || minValue, 12);
+              const tweenUpdateDuration = tweenDuration || minValue;
 
               // Resolve the adapter setter once so render skips the lookup per frame.
               const tweenSetter = adapterProp ? adapterProp.set : null;
 
-              // Rounding is necessary here to minimize floating point errors when working in seconds
-              lastTweenChangeEndTime = round$1(tweenStartTime + tweenUpdateDuration, 12);
+              // Rounding is necessary here to minimize floating point errors of decimal times
+              lastTweenChangeEndTime = round$1(tweenStartTime + tweenUpdateDuration, 7);
 
               /** @type {Tween} */
               const tween = {
@@ -4206,8 +4440,8 @@
                 _value: null,
                 _toFunc: toFunc,
                 // Store noop in _fromFunc for a literal start value so no tween needs a _hasFromValue field.
-                _fromFunc: fromFunc || (hasFromvalue || isFromToArray || isFirstFrameValues ? noop : null),
-                _ease: tweenUpdateDuration === minValue ? jumpEase : parseEase(tweenEasing),
+                _fromFunc: fromFunc || (hasFromValue || isFromToArray || isFirstFrameValues ? noop : null),
+                _ease: parseEase(tweenEasing),
                 _fromNumbers: fromNumbers ? cloneArray(fromNumbers) : emptyArray,
                 _toNumbers: toNumbers ? cloneArray(toNumbers) : emptyArray,
                 _strings: toStrings ? cloneArray(toStrings) : emptyArray,
@@ -4295,9 +4529,7 @@
           tween._keyStart -= iterationDelay;
           tween._keyEnd -= iterationDelay;
         });
-        iterationDuration -= iterationDelay;
-      } else {
-        iterationDelay = 0;
+        iterationDuration = round$1(iterationDuration - iterationDelay, 7);
       }
 
       // Prevents iterationDuration to be NaN if no valid animatable props have been provided
@@ -4311,98 +4543,40 @@
       /** @type {String|Number} */
       this.id = !isUnd(id) ? id : JSAnimationId;
       /** @type {Number} */
-      this.duration = iterationDuration === minValue ? minValue : clampInfinity(((iterationDuration + this._loopDelay) * this.iterationCount) - this._loopDelay) || minValue;
+      this._duration = iterationDuration === minValue ? minValue : getTotalDuration(iterationDuration, this._loopDelay, this.iterationCount);
       // Swap onRender for noop once so render never tests a mute flag.
       /** @type {Callback<this>} */
       this.onRender = animationMuted ? noop : onRender || animDefaults.onRender;
-      /** @type {EasingFunction} */
-      this._ease = parsedAnimPlaybackEase;
-      // Classify in a module function, more constructor code can move setup to a slower V8 tier.
-      classifyTweens(this);
+      // Initialize the tweens in a module function, more constructor code can move setup to a slower V8 tier.
+      initTweens(this, iterationDuration);
       /** @type {Number} */
-      this._delay = iterationDelay;
+      this._delay = iterationDelay || 0;
       // NOTE: I'm keeping delay values separated from offsets in timelines because delays can override previous tweens and it could be confusing to debug a timeline with overridden tweens and no associated visible delays.
       // this._delay = parent ? 0 : iterationDelay;
       // this._offset += parent ? iterationDelay : 0;
       /** @type {Number} */
-      this.iterationDuration = iterationDuration;
+      this._iterationDuration = iterationDuration;
 
       if (!this._autoplay && shouldTriggerRender) this.onRender(this);
-    }
-
-    /**
-     * @param  {Number} newDuration
-     * @param  {Boolean} [isParentStretch]
-     * @return {this}
-     */
-    stretch(newDuration, isParentStretch) {
-      const currentDuration = this.duration;
-      if (currentDuration === normalizeTime(newDuration)) return this;
-      const timeScale = newDuration / currentDuration;
-      // NOTE: Find a better way to handle the stretch of an animation after stretch = 0
-      forEachChildren(this, (/** @type {Tween} */tween) => {
-        // Rounding is necessary here to minimize floating point errors
-        tween._updateDuration = normalizeTime(tween._updateDuration * timeScale);
-        tween._changeDuration = normalizeTime(tween._changeDuration * timeScale);
-        tween._currentTime *= timeScale;
-        tween._startTime *= timeScale;
-        tween._keyStart *= timeScale;
-        tween._keyEnd *= timeScale;
-      });
-      return super.stretch(newDuration, isParentStretch);
     }
 
     /**
      * @return {this}
      */
     refresh() {
-      forEachChildren(this, (/** @type {Tween} */tween) => {
-        const toFunc = tween._toFunc;
-        const fromFunc = tween._fromFunc;
-        // Treat noop as a literal start value so only a real _fromFunc runs again.
-        const hasFromFunc = fromFunc && fromFunc !== noop;
-        if (toFunc || hasFromFunc) {
-          // Set NaN so the tween writes its new values at the next render.
-          tween._currentTime = NaN;
-          if (hasFromFunc) {
-            const { t, n, u, d } = decomposeRawValue(fromFunc());
-            let number = n;
-            if (u !== tween._unit && tween.target[isDomSymbol]) {
-              number = convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true);
-            }
-            tween._fromNumbers = cloneArray(d);
-            tween._fromNumber = number;
-          } else if (toFunc) {
-            // When only toFunc exists, get from value from target
-            const { d, n } = decomposeRawValue(getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType));
-            tween._fromNumbers = cloneArray(d);
-            tween._fromNumber = n;
-          }
-          if (toFunc) {
-            const computedToValue = toFunc();
-            const toValue = isObj(computedToValue) && !isUnd(computedToValue.to) ? computedToValue.to : computedToValue;
-            if (isArr(toValue)) {
-              const { t, n, u, o, d } = decomposeRawValue(toValue[0]);
-              let number = n;
-              if (u !== tween._unit && tween.target[isDomSymbol]) {
-                number = convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true);
-              }
-              tween._fromNumbers = cloneArray(d);
-              tween._fromNumber = o ? getRelativeValue(tween._fromNumber, number, o) : number;
-              decomposeRawValue(toValue[1]);
-            } else {
-              decomposeRawValue(toValue);
-            }
-            const { d, s, o, n } = decomposedOriginalValue;
-            tween._toNumbers = cloneArray(d);
-            tween._strings = cloneArray(s);
-            // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
-            tween._toNumber = o ? getRelativeValue(tween._fromNumber, n, o) : n;
-          }
-        }
-      });
-      // This forces setter animations to render once
-      if (this.duration === minValue) this.restart();
+      refreshTweens(this);
+      // Compose the timeline again so its later children start from the new values.
+      if (this.parent) /** @type {Timeline} */(this.parent).refreshTakeovers();
+      return this;
+    }
+
+    /**
+     * @param  {Number} newDuration
+     * @return {this}
+     */
+    stretch(newDuration) {
+      // Update the timeline of a child that stretches alone, a stretched timeline updates itself after its children.
+      if (!isUnd(stretchAnimation(this, normalizeTime(toMs(newDuration)))) && this.parent) /** @type {Timeline} */(this.parent).updateDurationAndTakeovers();
       return this;
     }
 
@@ -4443,12 +4617,13 @@
     if (isUnd(duration)) {
       duration = 0;
       for (let child = /** @type {Renderable} */(timeline._head); child; child = child._next) {
-        const end = child._offset + child._delay + child.duration;
+        const end = child._offset + child._delay + child._duration;
         if (end > duration) duration = end;
       }
     }
-    timeline.iterationDuration = duration;
-    timeline.duration = clampInfinity(((duration + timeline._loopDelay) * timeline.iterationCount) - timeline._loopDelay) || minValue;
+    // Keep a duration below the rounding precision, a timeline stretched to 0 keeps a duration to divide by.
+    timeline._iterationDuration = duration = roundTime(duration);
+    timeline._duration = getTotalDuration(duration, timeline._loopDelay, timeline.iterationCount);
     if (timeline.parent) updateTimelineDuration(timeline.parent);
   };
 
@@ -4460,10 +4635,9 @@
    */
   const getPrevChildOffset = (timeline, timePosition) => {
     if (stringStartsWith(timePosition, '<')) {
-      const goToPrevAnimationOffset = timePosition[1] === '<';
       const prevAnimation = /** @type {Tickable} */(timeline._tail);
-      const prevOffset = prevAnimation ? prevAnimation._offset + prevAnimation._delay : 0;
-      return goToPrevAnimationOffset ? prevOffset : prevOffset + prevAnimation.duration;
+      // Start at 0 without a previous child, so '<' reads no duration of a missing child.
+      return prevAnimation ? round$1(prevAnimation._offset + prevAnimation._delay + (timePosition[1] === '<' ? 0 : prevAnimation._duration), 7) : 0;
     }
   };
 
@@ -4473,28 +4647,20 @@
    * @return {Number}
    */
   const parseTimelinePosition = (timeline, timePosition) => {
-    let tlDuration = timeline.iterationDuration;
+    let tlDuration = timeline._iterationDuration;
     if (tlDuration === minValue) tlDuration = 0;
     if (isUnd(timePosition)) return tlDuration;
-    if (isNum(+timePosition)) return +timePosition;
+    if (isNum(+timePosition)) return toMs(+timePosition);
     const timePosStr = /** @type {String} */(timePosition);
-    const tlLabels = timeline ? timeline.labels : null;
-    const hasLabels = !isNil(tlLabels);
     const prevOffset = getPrevChildOffset(timeline, timePosStr);
-    const hasSibling = !isUnd(prevOffset);
     const matchedRelativeOperator = relativeValuesExecRgx.exec(timePosStr);
-    if (matchedRelativeOperator) {
-      const fullOperator = matchedRelativeOperator[0];
-      const split = timePosStr.split(fullOperator);
-      const labelOffset = hasLabels && split[0] ? tlLabels[split[0]] : tlDuration;
-      const parsedOffset = hasSibling ? prevOffset : hasLabels ? labelOffset : tlDuration;
-      const parsedNumericalOffset = +split[1];
-      return getRelativeValue(parsedOffset, parsedNumericalOffset, fullOperator[0]);
-    } else {
-      return hasSibling ? prevOffset :
-             hasLabels ? !isUnd(tlLabels[timePosStr]) ? tlLabels[timePosStr] :
-             tlDuration : tlDuration;
-    }
+    const split = matchedRelativeOperator ? timePosStr.split(matchedRelativeOperator[0]) : [timePosStr];
+    const label = split[0] ? timeline.labels[split[0]] : undefined;
+    const offset = !isUnd(prevOffset) ? prevOffset : isUnd(label) ? tlDuration : toMs(label);
+    if (!matchedRelativeOperator) return offset;
+    const operator = matchedRelativeOperator[0][0];
+    // Convert a time operand to ms, a multiplier has no unit.
+    return round$1(getRelativeValue(offset, operator === '*' ? +split[1] : toMs(+split[1]), operator), 7);
   };
 
   
@@ -4504,19 +4670,6 @@
    * @property {Number} time
    * @property {Tween} tween The first keyframe that takes the property, its _prevSibling is the tween that it takes it from
    */
-
-  /**
-   * The tweens that took a property in the current frame of a timeline.
-   * @type {Array<Tween>}
-   */
-  const changedOwners = [];
-
-  /** @type {JSAnimation} */
-  let sampledAnimation = null;
-  /** @type {JSAnimation} */
-  let sampledBy = null;
-  let sampledTime = 0;
-  let sampledAnimationTime = 0;
 
   /**
    * Gives a property to the keyframes of an animation or takes it from them.
@@ -4529,8 +4682,6 @@
       // Set NaN so the keyframe writes its value when it owns the property again.
       keyframe._currentTime = NaN;
     }
-    // Clear _hasSimpleTweens so the animation takes the general gate that tests _isOverridden.
-    tween.parent._hasSimpleTweens = false;
   };
 
   /**
@@ -4546,43 +4697,52 @@
       const tween = takeovers[index++].tween;
       setPropertyOwner(tween._prevSibling, overrideTypes.TIMELINE);
       setPropertyOwner(tween, overrideTypes.NONE);
-      changedOwners.push(tween);
+      timeline._changedOwners.push(tween);
     }
     while (index && takeovers[index - 1].time > time) {
       const tween = takeovers[--index].tween;
       setPropertyOwner(tween, overrideTypes.TIMELINE);
       setPropertyOwner(tween._prevSibling, overrideTypes.NONE);
-      changedOwners.push(tween._prevSibling);
+      timeline._changedOwners.push(tween._prevSibling);
     }
     timeline._takeoverIndex = index;
   };
 
   /**
-   * Composes the values of a timeline child at a time of its timeline, without a write, for a new child that reads them.
-   * @param {JSAnimation} animation
-   * @param {JSAnimation} newAnimation
-   * @param {Number} time
+   * Cuts in at the start of the new tween, so the tweens before it play during its delay.
+   * A child created reversed or with a playback ease does not reach a tween at its start time, so it cuts in at its position, or at the start of a tween with a negative delay.
+   * @param  {JSAnimation} animation
+   * @param  {Number} tweenStartTime
+   * @return {Number} The time of the timeline at which a tween of the animation takes its property
    */
-  const sampleAnimation = (animation, newAnimation, time) => {
-    // Compose the values once for all the tweens of the new child that read them at the same time.
-    if (sampledAnimation !== animation || sampledBy !== newAnimation || sampledTime !== time) {
-      restoreSampledAnimation();
-      sampledAnimation = animation;
-      sampledBy = newAnimation;
-      sampledTime = time;
-      sampledAnimationTime = animation._currentTime;
-      render(animation, (time - animation._offset) * animation._speed, 1, 1, tickModes.FORCE);
-    }
-  };
+  const getCutTime = (animation, tweenStartTime) => animation._offset + (animation._reverse || animation._ease ? Math.min(tweenStartTime, 0) : tweenStartTime) / animation._speed;
 
   /**
-   * Puts the child that a new child sampled back at its own time.
+   * Composes the value of the property of a tween of a timeline child at a time of its timeline into _value of the tween, without a write, for a new child that reads it.
+   * @param  {Tween} tween
+   * @param  {Number} time
+   * @param  {Boolean} [isSampled] The tween holds its value at the time already
+   * @return {Tween} The keyframe that plays the property at the time
    */
-  const restoreSampledAnimation = () => {
-    if (sampledAnimation) {
-      render(sampledAnimation, sampledAnimationTime, 1, 1, tickModes.FORCE);
-      sampledAnimation = null;
-    }
+  const sampleTween = (tween, time, isSampled) => {
+    const animation = tween.parent;
+    const duration = animation._duration;
+    const iterationDuration = animation._iterationDuration;
+    const period = iterationDuration + animation._loopDelay;
+    const localTime = (time - animation._offset) * animation._speed - animation._delay;
+    // Read a 0 ms child as complete past its start, its offset of minValue leaves a floating point error in the time.
+    const animationTime = duration <= minValue && localTime > 0 ? duration : clamp$1(localTime, 0, duration);
+    const isCompleted = animationTime === duration;
+    const iterationProgress = (animationTime + animation._reversed * animation._loopDelay) / period;
+    const iteration = Math.min(~~(iterationProgress + abs(iterationProgress) * 1e-15), animation.iterationCount - 1);
+    const elapsedTime = isCompleted ? duration : animationTime - iteration * period;
+    let iterationTime = animation._reversed ^ (animation._alternate && iteration % 2) ? iterationDuration - elapsedTime : elapsedTime;
+    if (animation._ease && iterationTime > 0 && iterationTime < iterationDuration) iterationTime = iterationDuration * animation._ease(iterationTime / iterationDuration) || 0;
+    // Take the value from the keyframe that plays at the iteration time.
+    let keyframe = getFirstKeyframe(tween);
+    while (keyframe._keyEnd <= iterationTime && keyframe._next && keyframe._next.target === keyframe.target && keyframe._next.property === keyframe.property) keyframe = keyframe._next;
+    if (!isSampled) tween._value = composeTweenValue(keyframe, keyframe._ease(clamp$1(iterationTime - keyframe._startTime, 0, keyframe._changeDuration) / keyframe._updateDuration));
+    return keyframe;
   };
 
   /**
@@ -4607,31 +4767,22 @@
   /**
    * Returns the tween that a new tween of a child takes its property from, and replaces the tweens of the timeline that take over later.
    * @param  {Tween} sibling The last tween of the timeline that took the property
-   * @param  {JSAnimation} animation
-   * @param  {Number} tweenStartTime
+   * @param  {Number} cutTime The time of the timeline at which the new tween takes the property
    * @return {Tween}
    */
-  const getPreviousTimelineSibling = (sibling, animation, tweenStartTime) => {
-    // Cut in at the position of the new animation, or at the start of the new tween with a negative delay.
-    const cutTime = animation._offset + Math.min(tweenStartTime / animation._speed, 0);
+  const getPreviousTimelineSibling = (sibling, cutTime) => {
+    const tail = sibling;
     while (sibling) {
-      sibling = getFirstKeyframe(sibling);
-      const siblingAnimation = sibling.parent;
-      const siblingStartTime = siblingAnimation._offset + (siblingAnimation._delay + sibling._startTime) / siblingAnimation._speed;
+      const firstKeyframe = getFirstKeyframe(sibling);
+      const siblingAnimation = firstKeyframe.parent;
+      const siblingStartTime = siblingAnimation._offset + (siblingAnimation._delay + firstKeyframe._startTime) / siblingAnimation._speed;
       // Keep a sibling that has time to change before the cut, a from value still shows at its start.
-      if (round$1(cutTime - siblingStartTime, 12) >= (sibling._fromFunc ? 0 : minValue)) break;
-      const prevSibling = sibling._prevSibling;
-      overrideTween(sibling);
-      sibling = prevSibling;
+      if (round$1(cutTime - siblingStartTime, 7) >= (firstKeyframe._fromFunc ? 0 : minValue)) break;
+      sibling = firstKeyframe._prevSibling;
+      overrideTween(firstKeyframe);
     }
-    if (!sibling) return null;
-    // Take the start value from the keyframe that plays at the cut.
-    const siblingAnimation = sibling.parent;
-    const cutIterationTime = (cutTime - siblingAnimation._offset) * siblingAnimation._speed - siblingAnimation._delay;
-    sampleAnimation(siblingAnimation, animation, cutTime);
-    let keyframe = sibling;
-    while (keyframe._keyEnd <= cutIterationTime && keyframe._next && keyframe._next.target === keyframe.target && keyframe._next.property === keyframe.property) keyframe = keyframe._next;
-    return keyframe;
+    // Return the keyframe that plays at the cut, the new child sampled the tail at the cut for its value functions.
+    return sibling && sampleTween(sibling, cutTime, sibling === tail);
   };
 
   /**
@@ -4640,50 +4791,38 @@
    * @param {Tween} prevSibling
    * @param {Number} tweenStartTime
    */
-  const composeTimelineTween = (tween, prevSibling, tweenStartTime) => {
+  const addTimelineTakeover = (tween, prevSibling, tweenStartTime) => {
     const animation = tween.parent;
-    const prevAnimation = prevSibling.parent;
     const timeline = /** @type {Timeline} */(animation.parent);
-    // Take the property at the position of the animation, or at the start of the tween with a from value or a negative delay.
-    const prevTween = getFirstKeyframe(prevSibling);
-    const startTime = animation._offset + tweenStartTime / animation._speed;
-    const cutTime = Math.min(animation._offset, startTime);
-    const cutIterationTime = (cutTime - prevAnimation._offset) * prevAnimation._speed - prevAnimation._delay;
     const takeovers = timeline._takeovers;
-    const takeoverTime = tween._fromFunc ? startTime : cutTime;
+    // Take the property at the cut, or at the start of the tween with a from value.
+    // Round like the time of the children, so two tweens that start at the same time take the property in the order of their children.
+    const takeoverTime = round$1(tween._fromFunc ? animation._offset + tweenStartTime / animation._speed : getCutTime(animation, tweenStartTime), 7);
     let index = takeovers.length;
     while (index && takeovers[index - 1].time > takeoverTime) index--;
     // Undo the takeovers before the insertion, the next render moves the properties to their owners.
     updateTimelineTakeovers(timeline, -Infinity);
     takeovers.splice(index, 0, { time: takeoverTime, tween });
-    tween._prevSibling = prevTween;
+    tween._prevSibling = getFirstKeyframe(prevSibling);
     tween._isOverridden = overrideTypes.TIMELINE;
-    animation._hasSimpleTweens = false;
-    // Stop the tweens before the new one at the cut, they hold their value until it takes over.
-    for (let keyframe = prevTween; keyframe && keyframe.target === tween.target && keyframe.property === tween.property; keyframe = keyframe._next) {
-      // Rounding is necessary here to minimize floating point errors when working in seconds
-      const changeDuration = round$1(cutIterationTime - keyframe._startTime, 12);
-      if (changeDuration < keyframe._changeDuration) {
-        keyframe._changeDuration = changeDuration > 0 ? changeDuration : 0;
-        // A truncated tween clamps to its own change duration, so its animation stops sharing one progress.
-        prevAnimation._hasSharedProgress = false;
-      }
-    }
-    prevAnimation._hasSimpleTweens = false;
+    // Clear _hasSimpleTweens so both animations take the general gate that tests _isOverridden.
+    animation._hasSimpleTweens = prevSibling.parent._hasSimpleTweens = false;
   };
 
   /**
    * Renders a child that took a property in this frame and did not write it, its time stays past its end or before its start.
+   * @param  {Timeline} timeline
    * @param  {Number} muteCallbacks
    * @return {Number} The number of rendered children
    */
-  const renderChangedOwners = muteCallbacks => {
+  const renderChangedOwners = (timeline, muteCallbacks) => {
+    const changedOwners = timeline._changedOwners;
     let hasRendered = 0;
     while (changedOwners.length) {
       const owner = changedOwners.pop();
       const ownerAnimation = owner.parent;
       if (isNaN(owner._currentTime) && !owner._isOverridden) {
-        hasRendered += render(ownerAnimation, ownerAnimation._currentTime + ownerAnimation._delay, muteCallbacks, 0, tickModes.FORCE);
+        hasRendered += render(ownerAnimation, ownerAnimation._currentTime, muteCallbacks, 0, tickModes.FORCE);
       }
     }
     return hasRendered;
@@ -4694,11 +4833,14 @@
    * @param {Tween} tween
    */
   const recomposeTimelineTween = tween => {
-    if (tween._composition === compositionTypes.replace) {
+    if (tween._composition === compositionTypes.replace && !tween._isOverridden) {
       const animation = tween.parent;
       const tweenStartTime = animation._delay + tween._startTime;
-      if (getFirstKeyframe(tween) === tween) getPreviousSibling(tween.target, tween.property, animation, tweenStartTime);
+      // Take the property from the earlier children only at the first keyframe that plays, like the constructor.
+      const prevSibling = getFirstKeyframe(tween) === tween ? getPreviousSibling(tween.target, tween.property, animation, tweenStartTime) : null;
       composeTween(tween, tweenStartTime);
+      // Read the start value again, a child that stretches alone moves the cut and can change the owner.
+      if (prevSibling && tween._prevSibling && !tween._fromFunc) setFromValue(tween, sampleTween(prevSibling, getCutTime(animation, tweenStartTime))._value);
     }
   };
 
@@ -4711,7 +4853,8 @@
       const lookups = getReplaceLookups(tween.target);
       const sibling = lookups[tween.property];
       if (sibling && sibling.parent.parent === tween.parent.parent) lookups[tween.property] = null;
-      tween._isOverridden = overrideTypes.NONE;
+      // Keep a tween that a newer animation outside its live timeline replaced, only a revived timeline takes its property back.
+      tween._isOverridden = sibling && sibling.parent.parent !== tween.parent.parent && !tween.parent.parent._cancelled ? overrideTypes.PERMANENT : overrideTypes.NONE;
       tween._changeDuration = tween._updateDuration;
       tween._prevSibling = null;
       tween._currentTime = NaN;
@@ -4731,6 +4874,30 @@
   
 
   
+
+  /**
+   * Renders the from value of a tween that owns its property first, so it shows before the timeline reaches it.
+   * @param {Timer} child
+   */
+  const renderFromValue = child => {
+    for (let tween = /** @type {JSAnimation} */(child)._head; tween; tween = tween._next) {
+      if (tween._fromFunc && !tween._isOverridden && tween._keyStart === -Infinity) {
+        render(child, 0, 1, 0, tickModes.FORCE);
+        break;
+      }
+    }
+  };
+
+  /**
+   * Seeks a timer from the tween of its currentTime with the mute of the render, a write of the property always calls its callbacks.
+   * @param {Timer} timer
+   * @param {Number} time
+   * @param {Tween} _
+   * @param {Number} muteCallbacks
+   */
+  const seekTimerTarget = (timer, time, _, muteCallbacks) => {
+    timer.seek(time, muteCallbacks);
+  };
 
   /**
    * @overload
@@ -4756,24 +4923,27 @@
    * @param  {TargetsArray} [allTargets]
    */
   function addTlChild(childParams, tl, timePosition, targets, index, allTargets) {
-    const isSetter = isNum(childParams.duration) && /** @type {Number} */(childParams.duration) <= minValue;
+    const isSetter = isNum(childParams.duration) && toMs(/** @type {Number} */(childParams.duration)) <= minValue;
     // Offset the tl position with -minValue for 0 duration animations or .set() calls in order to align their end value with the defined position
-    const adjustedPosition = isSetter ? timePosition - minValue : timePosition;
+    // Place a call or a set before the start on the start, the playhead never goes before it.
+    const adjustedPosition = isSetter ? Math.max(timePosition, 0) - minValue : timePosition;
     const tlChild = targets ?
       new JSAnimation(targets,/** @type {AnimationParams} */(childParams), tl, adjustedPosition, false, index, allTargets) :
       new Timer(/** @type {TimerParams} */(childParams), tl, adjustedPosition);
-    restoreSampledAnimation();
+    // Set the setter before the first render, a child that targets a timer, like a synced child, then seeks it with the mute of each render.
+    // Test the parameters first, so a child without currentTime or keyframes in them walks no tween.
+    if ('currentTime' in childParams || 'keyframes' in childParams) forEachChildren(tlChild, (/** @type {Tween} */tween) => { if (tween.property === 'currentTime' && tween.target instanceof Timer) tween._setter = seekTimerTarget; });
+    // Keep the zero length of a call or a set, the Timer constructor stores it and an animation replaces it with minValue.
+    if (tlChild._iterationDuration <= minValue) tlChild._iterationDuration = 0;
     if (tl.composition) tlChild.init(true);
-    // Render the from value of a tween that owns its property first, so it shows before the timeline reaches it.
-    for (let tween = targets ? /** @type {JSAnimation} */(tlChild)._head : null; tween; tween = tween._next) {
-      if (tween._fromFunc && !tween._isOverridden && tween._keyStart === -Infinity) {
-        render(tlChild, 0, 1, 0, tickModes.FORCE);
-        break;
-      }
-    }
+    // Hold the clock at the start at most, init leaves a child with a negative delay past its start without a render.
+    tlChild._currentTime = min(tlChild._currentTime, 0);
+    renderFromValue(tlChild);
+    // Reset the child after the render of its from value, a later add does not reset the timeline.
+    resetTimerProperties(tlChild, false, !!tl._reversed);
     // TODO: Might be better to insert at a position relative to startTime?
     addChild(tl, tlChild);
-    updateTimelineDuration(tl, Math.max(tl.iterationDuration, tlChild._offset + tlChild._delay + tlChild.duration));
+    updateTimelineDuration(tl, Math.max(tl._iterationDuration, tlChild._offset + tlChild._delay + tlChild._duration));
     return tlChild;
   }
 
@@ -4803,9 +4973,9 @@
     if (staggeredPosition) {
       const parsedTargetsArray = parseTargets(targets);
       // Store initial duration before adding new children that will change the duration
-      const tlDuration = tl.duration;
+      const tlDuration = tl._duration;
       // Store initial _iterationDuration before adding new children that will change the duration
-      const tlIterationDuration = tl.iterationDuration;
+      const tlIterationDuration = tl._iterationDuration;
       // Store the original id in order to add specific indexes to the new animations ids
       const id = childParams.id;
       let i = 0;
@@ -4815,8 +4985,8 @@
         // Create a new parameter object for each staggered children
         const staggeredChildParams = { ...childParams };
         // Reset the duration of the timeline iteration before each stagger to prevent wrong start value calculation
-        tl.duration = tlDuration;
-        tl.iterationDuration = tlIterationDuration;
+        tl._duration = tlDuration;
+        tl._iterationDuration = tlIterationDuration;
         if (!isUnd(id)) staggeredChildParams.id = id + '-' + i;
         const staggeredTimePosition = parseTimelinePosition(tl, staggeredPosition(target, i, parsedTargetsArray, null, tl));
         const child = addTlChild(
@@ -4861,11 +5031,13 @@
     if (isUnd(child) || child && isUnd(child.pause)) return;
     muted = tl.muted || setValue(muted, tl.defaults.muted);
     if (!muted) child.pause();
-    const duration = +(/** @type {globalThis.Animation} */(child).effect ? /** @type {globalThis.Animation} */(child).effect.getTiming().duration : /** @type {Tickable} */(child).duration);
+    const effect = /** @type {globalThis.Animation} */(child).effect;
+    // A native Animation reads its currentTime in ms, an Anime.js child in the time unit like its duration.
+    const time = effect ? +effect.getTiming().duration : /** @type {Tickable} */(child).duration;
     // Forces WAAPI Animation to persist; otherwise, they will stop syncing on finish.
     if (!muted && !isUnd(/** @type {WAAPIAnimation} */(child).persist)) /** @type {WAAPIAnimation} */(child).persist = true;
     tl._hasChildren = true;
-    initAfterAdd(tl, addTlAnimation(tl, child, { id, muted, currentTime: [0, duration], duration, delay: 0, ease: 'linear', playbackEase: 'linear' }, position, added));
+    initAfterAdd(tl, addTlAnimation(tl, child, { id, muted, currentTime: [0, time], duration: effect ? fromMs(time) : time, delay: 0, ease: 'linear', playbackEase: 'linear' }, position, added));
   }
 
   /**
@@ -4880,6 +5052,11 @@
     initAfterAdd(tl, child);
     return child;
   }
+
+  /**
+   * @param {Timer} child
+   */
+  const clearBegan = child => { child.began = false; };
 
   let TLId = 0;
 
@@ -4898,7 +5075,7 @@
       /** @type {String|Number} */
       this.id = !isUnd(parameters.id) ? parameters.id : TLId;
       /** @type {Number} */
-      this.duration = 0; // TL duration starts at 0 and grows when adding children
+      this._duration = 0; // TL duration starts at 0 and grows when adding children
       /** @type {Record<String, Number>} */
       this.labels = Object.create(null);
       const defaultsParams = parameters.defaults;
@@ -4916,8 +5093,11 @@
       this._takeovers = [];
       /** @type {Number} */
       this._takeoverIndex = 0;
+      // Keep the tweens that took a property in the current frame on the timeline, a synced timeline renders during the render of its parent.
+      /** @type {Array<Tween>} */
+      this._changedOwners = [];
       /** @type {Number} */
-      this.iterationDuration = 0;
+      this._iterationDuration = 0;
     }
 
     /**
@@ -5012,7 +5192,7 @@
      */
     set(targets, parameters, position) {
       if (isUnd(parameters)) return this;
-      parameters.duration = minValue;
+      parameters.duration = 0;
       parameters.composition = compositionTypes.replace;
       return this.add(targets, parameters, position);
     }
@@ -5051,7 +5231,7 @@
       if (isUnd(labelName) || labelName && !isStr(labelName)) return this;
       const editor = globals.editor;
       if (editor && editor.addTimelineLabel) position = editor.addTimelineLabel(labelName, position, this);
-      this.labels[labelName] = parseTimelinePosition(this, position);
+      this.labels[labelName] = fromMs(parseTimelinePosition(this, position));
       return this;
     }
 
@@ -5062,26 +5242,29 @@
      */
     remove(targets, propertyName) {
       removeTargetsFromRenderable(parseTargets(targets), this, propertyName);
-      // Rebuild the takeovers when the removal can change which child owns a shared property.
-      // A rebuild on every removal made remove 2.3 times slower on 1,000 children.
-      if (this._takeovers.length) rebuildTimelineTakeovers(this);
       return this;
     }
 
     /**
      * @param  {Number} newDuration
-     * @param  {Boolean} [isParentStretch]
      * @return {this}
      */
-    stretch(newDuration, isParentStretch) {
-      const currentDuration = this.duration;
-      if (currentDuration === normalizeTime(newDuration)) return this;
-      const timeScale = newDuration / currentDuration;
+    stretch(newDuration) {
+      const timeScale = newDuration > 0 && stretchTimer(this, normalizeTime(toMs(newDuration)));
+      if (!timeScale) return this;
       const labels = this.labels;
-      forEachChildren(this, (/** @type {JSAnimation} */child) => child.stretch(child.duration * timeScale, true));
-      for (let labelName in labels) labels[labelName] *= timeScale;
-      for (let i = 0, takeovers = this._takeovers, l = takeovers.length; i < l; i++) takeovers[i].time *= timeScale;
-      return super.stretch(newDuration, isParentStretch);
+      // Stretch the children in ms, a duration in the time unit would round trip through toMs.
+      forEachChildren(this, (/** @type {JSAnimation} */child) => {
+        // Scale the position of a child of a stretched timeline, a timer that stretches alone keeps its start.
+        // Place the child from its scaled end, so its rounded duration ends it on the scaled end of the timeline.
+        const end = roundTime((child._offset + child._delay + child._duration) * timeScale);
+        // Keep a call or a set at the zero length it was created with.
+        stretchAnimation(child, child._iterationDuration ? child._duration * timeScale : minValue);
+        child._offset = end - child._delay - child._duration;
+      });
+      for (let labelName in labels) labels[labelName] = fromMs(roundTime(labels[labelName] * globals.timeScale * timeScale));
+      for (let i = 0, takeovers = this._takeovers, l = takeovers.length; i < l; i++) takeovers[i].time = roundTime(takeovers[i].time * timeScale);
+      return this;
     }
 
     // The core reaches the timeline code through these methods so an import of animate alone leaves it out.
@@ -5097,33 +5280,29 @@
     renderChildren(time, muteCallbacks, internalRender, tickMode, previousIteration) {
       const tlIsRunningBackwards = this.backwards;
       const tlChildrenTime = internalRender ? time : this._iterationTime;
-      const tlChildrenTickTime = now();
 
       let tlChildrenHasRendered = 0;
-      let tlChildrenHaveCompleted = true;
 
       // If the timeline has looped forward, we need to manually triggers children skipped callbacks
       if (!internalRender && this._currentIteration !== previousIteration) {
-        const tlIterationDuration = this.iterationDuration;
+        const tlIterationDuration = this._iterationDuration;
+        const isTurn = !!(this._alternate && (this._currentIteration - previousIteration) & 1);
+        // Render with the direction of the iteration that the timeline left, a turn changed it.
+        const wasRunningBackwards = this.backwards = isTurn !== tlIsRunningBackwards;
         forEachChildren(this, (/** @type {JSAnimation} */child) => {
-          if (!tlIsRunningBackwards) {
-            // Force a render to trigger the callbacks and write the end values if the child has not completed on loop
-            if (!child.completed && !child.backwards && child._currentTime < child.iterationDuration) {
-              render(child, tlIterationDuration, muteCallbacks, 0, tickModes.FORCE);
-            }
-            // Reset their began and completed flags to allow retrigering callbacks on the next iteration
-            child.began = false;
-            child.completed = false;
-          } else {
-            const childDuration = child.duration;
-            const childStartTime = child._offset + child._delay;
-            const childEndTime = childStartTime + childDuration;
-            // Triggers the onComplete callback on reverse for children on the edges of the timeline
-            if (!muteCallbacks && childDuration <= minValue && (!childStartTime || childEndTime === tlIterationDuration)) {
-              child.onComplete(child);
-            }
+          const isSetter = child._duration <= minValue;
+          const childEndTime = child._offset + child._delay + child._duration;
+          // Render past the edge a child that the playhead did not pass, so a long frame runs its callbacks and writes its end values.
+          // Render only a call or a set on the way back, an animation runs no callback backwards.
+          if (child.completed === wasRunningBackwards && (isSetter || !wasRunningBackwards)) {
+            render(child, wasRunningBackwards ? -maxValue : maxValue, muteCallbacks, 0, tickModes.FORCE);
           }
-        });
+          const isOnTurnEdge = isTurn && isSetter && (wasRunningBackwards ? childEndTime <= 0 : childEndTime >= tlIterationDuration);
+          // Start the child past its end when the next iteration enters backwards, so its callbacks run again.
+          // A call on the edge of a turn already ran, so it starts on the side it does not run from.
+          child.began = child.completed = isOnTurnEdge ? !tlIsRunningBackwards : tlIsRunningBackwards;
+        }, wasRunningBackwards);
+        this.backwards = tlIsRunningBackwards;
         if (!muteCallbacks) this.onLoop(this);
       }
 
@@ -5135,22 +5314,31 @@
       let child = /** @type {JSAnimation} */(tlIsRunningBackwards ? this._tail : this._head);
       while (child) {
         const next = /** @type {JSAnimation} */(tlIsRunningBackwards ? child._prev : child._next);
-        const childTime = round$1((tlChildrenTime - child._offset) * child._speed, 12); // Rounding is needed when using seconds
-        const childTickMode = child._fps < this._fps ? child.requestTick(tlChildrenTickTime) : tickMode;
+        const childLocalTime = (tlChildrenTime - child._offset) * child._speed - child._delay;
+        // Read a time within timeTolerance of the end of a started child, or of its start, as that bound, its floating point error must not decide a start or an end.
+        const childTime = childLocalTime > 0 && abs(childLocalTime - child._duration) < timeTolerance ? child._duration : abs(childLocalTime) < timeTolerance ? 0 : childLocalTime;
+        // Keep a forced render forced, so the frameRate of a child does not skip a reset.
+        // Limit a child during an engine frame only, at the time of that frame, so a seek from outside a frame always renders it.
+        const childTickMode = child._fps < this._fps && tickMode !== tickModes.FORCE && engine._ticking ? child.requestTick(engine._currentTime, engine._deltaTime) : tickMode;
         // Update the owners again after a callback of a child that seeks the timeline or another child.
         if (this._takeoverIndex !== tlTakeoverIndex) updateTimelineTakeovers(this, tlChildrenTime);
         tlChildrenHasRendered += render(child, childTime, muteCallbacks, internalRender, childTickMode);
-        if (!child.completed) tlChildrenHaveCompleted = false;
         child = next;
       }
 
-      tlChildrenHasRendered += renderChangedOwners(muteCallbacks);
+      tlChildrenHasRendered += renderChangedOwners(this, muteCallbacks);
 
 
       // Renders on timeline are triggered by its children so it needs to be set after rendering the children
       if (!muteCallbacks && tlChildrenHasRendered) this.onRender(this);
-      // Triggers the timeline onComplete() once all chindren all completed and the current time has reached the end
-      if ((tlChildrenHaveCompleted || tlIsRunningBackwards) && this._currentTime >= this.duration) {
+      // Clear began after the children, render keeps it for them on a move back to the start.
+      if (time <= 0) {
+        this.began = false;
+        // Begin a child that plays at the start again on the next move forward, like a child at 0.
+        forEachChildren(this, clearBegan);
+      }
+      // Triggers the timeline onComplete() once the current time has reached the end
+      if (this._currentTime >= this._duration) {
         // Make sure the paused flag is false in case it has been skipped in the render function
         this.paused = true;
         if (!this.completed) {
@@ -5178,18 +5366,22 @@
      * @param  {Number} tweenStartTime
      * @return {Tween}
      */
-    getPreviousSibling(sibling, animation, tweenStartTime) {
-      return getPreviousTimelineSibling(sibling, animation, tweenStartTime);
+    getSiblingAtCut(sibling, animation, tweenStartTime) {
+      return getPreviousTimelineSibling(sibling, getCutTime(animation, tweenStartTime));
     }
 
     /**
      * @internal
-     * @param {JSAnimation} child
-     * @param {JSAnimation} newChild
-     * @param {Number} time
+     * @param  {Tween} sibling
+     * @param  {JSAnimation} animation
+     * @param  {Number} tweenStartTime
+     * @param  {Number} [sampledTime] The time of the last sample of the sibling
+     * @return {Number} The time of the timeline at which the sibling is sampled
      */
-    sampleChild(child, newChild, time) {
-      sampleAnimation(child, newChild, time);
+    sampleAtCut(sibling, animation, tweenStartTime, sampledTime) {
+      const cutTime = getCutTime(animation, tweenStartTime);
+      if (cutTime !== sampledTime) sampleTween(sibling, cutTime);
+      return cutTime;
     }
 
     /**
@@ -5198,8 +5390,8 @@
      * @param {Tween} prevSibling
      * @param {Number} tweenStartTime
      */
-    composeTween(tween, prevSibling, tweenStartTime) {
-      composeTimelineTween(tween, prevSibling, tweenStartTime);
+    addTakeover(tween, prevSibling, tweenStartTime) {
+      addTimelineTakeover(tween, prevSibling, tweenStartTime);
     }
 
     /**
@@ -5210,18 +5402,45 @@
       removeTimelineTakeover(tween);
     }
 
-    /** @internal */
+    /**
+     * Composes the children again after a revival, a removal or a stretch, each one can change the owner of a property.
+     * @internal
+     */
     rebuildTakeovers() {
+      // Hold each child at its end at most, so its next render passes the timer gate and writes the tweens that it owns again.
+      forEachChildren(this, (/** @type {Timer} */child) => { child._currentTime = min(child._currentTime, child._duration); });
       rebuildTimelineTakeovers(this);
+      // Show the from value of a child before its start again, a revert can restore the value of its target.
+      forEachChildren(this, (/** @type {Timer} */child) => { if (child._currentTime < 0) renderFromValue(child); });
     }
 
     /**
-     * Updates the duration and the takeovers after a child stretches alone.
+     * Composes the children again after a refresh, no property changes its owner, so a child that rests renders no new value.
      * @internal
      */
-    updateStretchedChild() {
-      updateTimelineDuration(this);
-      rebuildTimelineTakeovers(this);
+    refreshTakeovers() {
+      // Compose again so a tween takes its start value from the tween before it instead of the target.
+      if (this._takeovers.length) rebuildTimelineTakeovers(this);
+    }
+
+    /**
+     * @internal
+     * @param {Number} duration
+     */
+    updateDuration(duration) {
+      updateTimelineDuration(this, duration);
+    }
+
+    /**
+     * Updates the duration and the takeovers after a child stretches alone or loses tweens.
+     * @internal
+     * @param {Number} [duration]
+     */
+    updateDurationAndTakeovers(duration) {
+      updateTimelineDuration(this, duration);
+      // Rebuild the takeovers when the removal can change which child owns a shared property.
+      // A rebuild on every removal made remove 2.3 times slower on 1,000 children.
+      if (this._takeovers.length) this.rebuildTakeovers();
     }
 
     /**
@@ -5229,8 +5448,20 @@
      */
     refresh() {
       forEachChildren(this, (/** @type {JSAnimation|Timer} */child) => {
-        if (/** @type {JSAnimation} */(child).refresh) /** @type {JSAnimation} */(child).refresh();
+        if (/** @type {JSAnimation} */(child).refresh) refreshTweens(/** @type {JSAnimation} */(child));
       });
+      this.refreshTakeovers();
+      return this;
+    }
+
+    /**
+     * @param  {Boolean} [softReset]
+     * @return {this}
+     */
+    reset(softReset = false) {
+      super.reset(softReset);
+      // Start the children past their end when the timeline starts reversed, its playhead starts at its end.
+      forEachChildren(this, (/** @type {Timer} */child) => resetTimerProperties(child, softReset, !!this._reversed));
       return this;
     }
 
@@ -5446,7 +5677,7 @@
    *
    * @param  {Number} start - Starting value
    * @param  {Number} end - Target value
-   * @param  {Number} deltaTime - Delta time in ms
+   * @param  {Number} deltaTime - Delta time in the time unit
    * @param  {Number} factor - Interpolation factor in the range [0, 1]
    * @return {Number} The interpolated value
    */
@@ -5496,7 +5727,7 @@
       this.maxRestSteps = this.restDuration / this.timeStep / K; // How many steps allowed after reaching restThreshold before stopping the duration calculation
       this.maxIterations = this.maxDuration / this.timeStep / K; // Calculate the maximum iterations allowed based on maxDuration
       this.bn = clamp$1(setValue(parameters.bounce, .5), -1, 1); // The bounce percentage between -1 and 1.
-      this.pd = clamp$1(setValue(parameters.duration, 628), 10 * globals.timeScale, maxSpringParamValue * globals.timeScale); // The perceived duration
+      this.pd = clamp$1(isUnd(parameters.duration) ? 628 : toMs(parameters.duration), 10, maxSpringParamValue); // The perceived duration
       this.m = clamp$1(setValue(parameters.mass, 1), 1, maxSpringParamValue);
       this.s = clamp$1(setValue(parameters.stiffness, 100), minValue, maxSpringParamValue);
       this.d = clamp$1(setValue(parameters.damping, 10), minValue, maxSpringParamValue);
@@ -5507,7 +5738,7 @@
       this.b = 0;
       this.completed = false;
       this.solverDuration = 0;
-      this.settlingDuration = 0;
+      this._settlingDuration = 0;
       /** @type {JSAnimation} */
       this.parent = null;
       /** @type {Callback<JSAnimation, this>} */
@@ -5516,7 +5747,7 @@
       this.compute();
       /** @type {EasingFunction} */
       this.ease = t => {
-        const currentTime = t * this.settlingDuration;
+        const currentTime = t * this._settlingDuration;
         const completed = this.completed;
         const perceivedTime = this.pd;
         if (currentTime >= perceivedTime && !completed) {
@@ -5552,7 +5783,7 @@
     calculateSDFromBD() {
       // Apple's SwiftUI perceived spring duration implementation https://developer.apple.com/videos/play/wwdc2023/10158/?time=1010
       // Equations taken from Kevin Grajeda's article https://www.kvin.me/posts/effortless-ui-spring-animations
-      const pds = globals.timeScale === 1 ? this.pd / K : this.pd;
+      const pds = this.pd / K;
       // Mass and velocity should be set to their default values
       this.m = 1;
       this.v = 0;
@@ -5576,7 +5807,7 @@
       // Calculate perceived duration and bounce from stiffness and damping
       // Note: We assumes m = 1 and v = 0 for these calculations
       const pds = (2 * PI) / sqrt(this.s);
-      this.pd = pds * (globals.timeScale === 1 ? K : 1);
+      this.pd = pds * K;
       const zeta = this.d / (2 * sqrt(this.s));
       if (zeta <= 1) {
         // Critically damped to underdamped
@@ -5586,7 +5817,7 @@
         this.bn = (4 * PI) / (this.d * pds) - 1;
       }
       this.bn = round$1(clamp$1(this.bn, -1, 1), 3);
-      this.pd = round$1(clamp$1(this.pd, 10 * globals.timeScale, maxSpringParamValue * globals.timeScale), 3);
+      this.pd = round$1(clamp$1(this.pd, 10, maxSpringParamValue), 3);
     }
 
     compute() {
@@ -5621,7 +5852,11 @@
         solverTime += timeStep;
         iterations++;
       }
-      this.settlingDuration = round$1(this.solverDuration * K, 0) * globals.timeScale;
+      this._settlingDuration = round$1(this.solverDuration * K, 0);
+    }
+
+    get settlingDuration() {
+      return fromMs(this._settlingDuration);
     }
 
     /**
@@ -5630,7 +5865,7 @@
      * @return {Number}
      */
     get minSettlingDuration() {
-      return this.restDuration * globals.timeScale;
+      return fromMs(this.restDuration);
     }
 
     /**
@@ -5643,11 +5878,12 @@
     stretch(duration) {
       // Derive the factor from the response part and refine against the solver,
       // the constant restDuration window makes rest detection not scale invariant.
-      const rest = this.minSettlingDuration;
-      const tolerance = this.timeStep * K * globals.timeScale;
+      const rest = this.restDuration;
+      const tolerance = this.timeStep * K;
+      duration = toMs(duration);
       if (!(duration > rest)) return this;
       for (let i = 0; i < 8; i++) {
-        const previous = this.settlingDuration;
+        const previous = this._settlingDuration;
         if (abs(previous - duration) <= tolerance) break;
         // Bound the factor so no parameter clamps on its own, a lone clamp would break zeta and
         // turn the retune into a different spring.
@@ -5659,9 +5895,9 @@
         this.s = clamp$1(round$1(this.s / (factor * factor), 6), minValue, maxSpringParamValue);
         this.d = clamp$1(round$1(this.d / factor, 6), minValue, maxSpringParamValue);
         this.v = clamp$1(round$1(this.v / factor, 6), -maxSpringParamValue, maxSpringParamValue);
-        this.pd = clamp$1(round$1(this.pd * factor, 3), 10 * globals.timeScale, maxSpringParamValue * globals.timeScale);
+        this.pd = clamp$1(round$1(this.pd * factor, 3), 10, maxSpringParamValue);
         this.compute();
-        if (this.settlingDuration === previous) break;
+        if (this._settlingDuration === previous) break;
       }
       return this;
     }
@@ -5677,11 +5913,11 @@
     }
 
     get duration() {
-      return this.pd;
+      return fromMs(this.pd);
     }
 
     set duration(v) {
-      this.pd = clamp$1(setValue(v, 1), 10 * globals.timeScale, maxSpringParamValue * globals.timeScale);
+      this.pd = clamp$1(toMs(setValue(v, 1)), 10, maxSpringParamValue);
       this.calculateSDFromBD();
       this.compute();
     }
@@ -5770,7 +6006,11 @@
       const matchParent = !parent || nextLookup.parent === parent;
       if (matchTarget && matchProperty && matchParent) {
         anim = nextLookup.animation;
-        try { anim.commitStyles(); } catch {}      anim.cancel();
+        // A canceled animation has no effect left: its styles were committed when it was canceled, and a
+        // commit now would write the current computed value over later inline changes.
+        if (anim.playState !== 'idle') {
+          try { anim.commitStyles(); } catch {}      }
+        anim.cancel();
         removeChild(WAAPIAnimationsLookups, nextLookup);
         const lookupParent = nextLookup.parent;
         if (lookupParent) {
@@ -5803,8 +6043,8 @@
     const animTotalDuration = params.delay + (+params.duration * params.iterations);
     animation.playbackRate = parent._speed;
     if (parent.paused) animation.pause();
-    if (parent.duration < animTotalDuration) {
-      parent.duration = animTotalDuration;
+    if (parent._duration < animTotalDuration) {
+      parent._duration = animTotalDuration;
       parent.controlAnimation = animation;
     }
     parent.animations.push(animation);
@@ -5898,7 +6138,7 @@
     if (globals.editor && globals.editor.addSet) {
       return globals.editor.addSet(targets, parameters);
     }
-    parameters.duration = minValue;
+    parameters.duration = 0;
     // Do not overrides currently active tweens by default
     parameters.composition = setValue(parameters.composition, compositionTypes.none);
     // Skip init() and force rendering by playing the animation
@@ -6202,7 +6442,7 @@
       /** @type {Number} */
       this.velocityTime = now();
       /** @type {Number} */
-      this.velocity = 0;
+      this._velocity = 0;
       /** @type {Number} */
       this.angle = 0;
       /** @type {JSAnimation} */
@@ -6217,6 +6457,7 @@
       this.touchActionStyles = null;
       this.transforms = new Transforms(this.$target);
       this.overshootCoords = { x: 0, y: 0 };
+      const overshootDuration = fromMs(1);
       this.overshootTicker = new Timer({
         autoplay: false,
         onUpdate: () => {
@@ -6224,8 +6465,8 @@
           this.manual = true;
           // Use a duration of 1 to prevent the animatable from completing immediately to prevent issues with onSettle()
           // https://github.com/juliangarnier/anime/issues/1045
-          if (!this.disabled[0]) this.animate[this.xProp](this.overshootCoords.x, 1);
-          if (!this.disabled[1]) this.animate[this.yProp](this.overshootCoords.y, 1);
+          if (!this.disabled[0]) this.animate[this.xProp](this.overshootCoords.x, overshootDuration);
+          if (!this.disabled[1]) this.animate[this.yProp](this.overshootCoords.y, overshootDuration);
         },
         onComplete: () => {
           this.manual = false;
@@ -6276,7 +6517,7 @@
         if (!this.manual) {
           this.deltaX = 0;
           this.deltaY = 0;
-          this.velocity = 0;
+          this._velocity = 0;
           this.velocityStack[0] = 0;
           this.velocityStack[1] = 0;
           this.velocityStack[2] = 0;
@@ -6286,7 +6527,7 @@
       };
       this.resizeTicker = new Timer({
         autoplay: false,
-        duration: 150 * globals.timeScale,
+        duration: fromMs(150),
         onComplete: () => {
           this.onResize(this);
           this.refresh();
@@ -6316,16 +6557,17 @@
       const prevTime = this.velocityTime;
       const curTime = now();
       const elapsed = curTime - prevTime;
-      if (elapsed < 17) return this.velocity;
+      if (elapsed < 17) return this._velocity;
       this.velocityTime = curTime;
       const velocityStack = this.velocityStack;
       const vMul = this.velocityMultiplier;
-      const minV = this.minVelocity;
-      const maxV = this.maxVelocity;
+      // Clamp in px per ms, minVelocity and maxVelocity are in px per time unit like velocity.
+      const minV = fromMs(this.minVelocity);
+      const maxV = fromMs(this.maxVelocity);
       const vi = this.velocityStackIndex;
       velocityStack[vi] = round$1(clamp$1((sqrt(dx * dx + dy * dy) / elapsed) * vMul, minV, maxV), 5);
       const velocity = max(velocityStack[0], velocityStack[1], velocityStack[2]);
-      this.velocity = velocity;
+      this._velocity = velocity;
       this.velocityStackIndex = (vi + 1) % 3;
       return velocity;
     }
@@ -6380,6 +6622,11 @@
 
     set y(y) {
       this.setY(y, false);
+    }
+
+    // Read the velocity in px per time unit, the release physics keeps it in px per ms.
+    get velocity() {
+      return toMs(this._velocity);
     }
 
     get progressX() {
@@ -6542,7 +6789,7 @@
       this.dragSpeed = setValue(parseDraggableFunctionParameter(params.dragSpeed, this), 1);
       this.dragThreshold = this.isFinePointer ? dragThreshold.mouse : dragThreshold.touch;
       this.minVelocity = setValue(parseDraggableFunctionParameter(params.minVelocity, this), 0);
-      this.maxVelocity = setValue(parseDraggableFunctionParameter(params.maxVelocity, this), 50);
+      this.maxVelocity = setValue(parseDraggableFunctionParameter(params.maxVelocity, this), toMs(50));
       this.velocityMultiplier = setValue(parseDraggableFunctionParameter(params.velocityMultiplier, this), 1);
       this.cursor = parsedCursorStyles === false ? false : cursorStyles;
       this.updateBoundingValues();
@@ -6669,7 +6916,7 @@
         new JSAnimation(scroll, {
           x: round$1(scroll.x + (l ? l - gap : r ? r + gap : 0), 0),
           y: round$1(scroll.y + (t ? t - gap : b ? b + gap : 0), 0),
-          duration: isUnd(duration) ? 350 * globals.timeScale : duration,
+          duration: isUnd(duration) ? fromMs(350) : duration,
           ease,
           onUpdate: () => {
             this.canScroll = false;
@@ -6711,7 +6958,7 @@
         const [ disabledX, disabledY ] = this.disabled;
         const destX = clamp$1(snap$1(x, this.snapX), bl, br);
         const destY = clamp$1(snap$1(y, this.snapY), bt, bb);
-        const dur = isUnd(duration) ? 350 * globals.timeScale : duration;
+        const dur = isUnd(duration) ? fromMs(350) : duration;
         if (!disabledX && (ob === 1 || ob === 3)) this.animate[this.xProp](destX, dur, ease);
         if (!disabledY && (ob === 2 || ob === 3)) this.animate[this.yProp](destY, dur, ease);
       }
@@ -6751,7 +6998,7 @@
       this.pointer[7] = y;
       this.deltaX = 0;
       this.deltaY = 0;
-      this.velocity = 0;
+      this._velocity = 0;
       this.velocityStack[0] = 0;
       this.velocityStack[1] = 0;
       this.velocityStack[2] = 0;
@@ -6907,8 +7154,8 @@
         const directionX = dx === cr ? cx > cr ? -1 : 1 : cx < cl ? -1 : 1;
         const distanceX = round$1(cx - dx, 0);
         springX.velocity = disabledY && hasReleaseSpring ? distanceX ? (ds * directionX) / abs(distanceX) : 0 : pv;
-        const { ease, settlingDuration, restDuration } = springX;
-        durationX = cx === dx ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - (restDuration * globals.timeScale);
+        const { ease, settlingDuration, minSettlingDuration } = springX;
+        durationX = cx === dx ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - minSettlingDuration;
         if (hasReleaseSpring) easeX = ease;
         if (durationX > longestReleaseDuration) longestReleaseDuration = durationX;
       }
@@ -6917,8 +7164,8 @@
         const directionY = dy === cb ? cy > cb ? -1 : 1 : cy < ct ? -1 : 1;
         const distanceY = round$1(cy - dy, 0);
         springY.velocity = disabledX && hasReleaseSpring ? distanceY ? (ds * directionY) / abs(distanceY) : 0 : pv;
-        const { ease, settlingDuration, restDuration } = springY;
-        durationY = cy === dy ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - (restDuration * globals.timeScale);
+        const { ease, settlingDuration, minSettlingDuration } = springY;
+        durationY = cy === dy ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - minSettlingDuration;
         if (hasReleaseSpring) easeY = ease;
         if (durationY > longestReleaseDuration) longestReleaseDuration = durationY;
       }
@@ -7006,7 +7253,7 @@
       this.pointer[5] = 0;
       this.pointer[6] = 0;
       this.pointer[7] = 0;
-      this.velocity = 0;
+      this._velocity = 0;
       this.velocityStack[0] = 0;
       this.velocityStack[1] = 0;
       this.velocityStack[2] = 0;
@@ -7128,7 +7375,7 @@
    * @return {Timer}
    */
   const sync = (callback = noop) => {
-    return new Timer({ duration: 1 * globals.timeScale, onComplete: callback }, null, 0).resume();
+    return new Timer({ duration: fromMs(1), onComplete: callback }, null, 0).resume();
   };
 
   /**
@@ -7449,6 +7696,11 @@
       /** @type {Number} */
       this.prevScrollY = 0;
       /** @type {Number} */
+      this.prevScrollTime = 0;
+      // Keep the ms between the last two scroll samples, so the velocity and the sync smoothing measure the same step.
+      /** @type {Number} */
+      this.scrollDeltaTime = 0;
+      /** @type {Number} */
       this.scrollWidth = 0;
       /** @type {Number} */
       this.scrollHeight = 0;
@@ -7461,19 +7713,20 @@
       /** @type {Timer} */
       this.scrollTicker = new Timer({
         autoplay: false,
-        onBegin: () => this.dataTimer.resume(),
         onUpdate: () => {
           const backwards = this.backwardX || this.backwardY;
           forEachChildren(this, (/** @type {ScrollObserver} */child) => child.handleScroll(), backwards);
-        },
-        onComplete: () => this.dataTimer.pause()
+        }
       }).init();
       /** @type {Timer} */
       this.dataTimer = new Timer({
         autoplay: false,
-        frameRate: 30,
-        onUpdate: (/** @type {Timer} */self) => {
-          const dt = self.deltaTime;
+        onUpdate: () => {
+          const time = engine._currentTime;
+          // Measure one engine frame after a pause, the scroll moved during that frame only
+          this.scrollDeltaTime = this.prevScrollTime ? time - this.prevScrollTime : engine._deltaTime;
+          const dt = fromMs(this.scrollDeltaTime);
+          this.prevScrollTime = time;
           const px = this.prevScrollX;
           const py = this.prevScrollY;
           const nx = this.scrollX;
@@ -7490,7 +7743,7 @@
       /** @type {Timer} */
       this.resizeTicker = new Timer({
         autoplay: false,
-        duration: 250 * globals.timeScale,
+        duration: fromMs(250),
         onComplete: () => {
           this.updateWindowBounds();
           this.refreshScrollObservers();
@@ -7500,11 +7753,10 @@
       /** @type {Timer} */
       this.wakeTicker = new Timer({
         autoplay: false,
-        duration: 500 * globals.timeScale,
-        onBegin: () => {
-          this.scrollTicker.resume();
-        },
+        duration: fromMs(500),
         onComplete: () => {
+          this.prevScrollTime = 0;
+          this.dataTimer.pause();
           this.scrollTicker.pause();
         }
       }).init();
@@ -7578,6 +7830,10 @@
 
     handleScroll() {
       this.updateScrollCoords();
+      // Resume the timers before the engine ticks so the observers update on the first frame of a scroll
+      // Resume the data timer first so the observers read an up to date direction and velocity
+      this.dataTimer.resume();
+      this.scrollTicker.resume();
       this.wakeTicker.restart();
     }
 
@@ -8172,8 +8428,8 @@
           if (/** @type {Number} */(syncSmooth) < 1) {
             const step = 0.0001;
             const snap = lp < p && p === 1 ? step : lp > p && !p ? -step : 0;
-            const deltaTime = container.scrollTicker.deltaTime / globals.timeScale;
-            p = round$1(damp$1(lp, p, deltaTime, lerp$1(.006, .134, /** @type {Number} */(syncSmooth))) + snap, 6);
+            // Scale the damping time from 2500ms at 0 to 11ms at 1 on a log scale, so .99 barely smooths and .1 catches up over seconds
+            p = round$1(damp$1(lp, p, container.scrollDeltaTime, .004 * 227 ** /** @type {Number} */(syncSmooth)) + snap, 6);
           }
         } else if (syncEase) {
           p = syncEase(p);
@@ -8405,28 +8661,219 @@
    */
   const linear = (...args) => args.length ? /** @type {EasingFunction} */(tweakableLinear.apply(null, args)) : none;
 
+  /**
+   * @typedef {Object} RandomParams
+   * @property {Number} [min]
+   * @property {Number} [max]
+   * @property {Number} [decimals]
+   * @property {Number|false} [seed] A number seeds a deterministic sequence, false or omitted is unseeded.
+   * @property {Boolean} [perTarget] When true the call returns a generator anime invokes once per target.
+   */
+
+  /**
+   * A 2-arg numeric RNG, the form randomPick and shuffle call.
+   * @callback RandomFunction
+   * @param {Number} min
+   * @param {Number} max
+   * @return {Number}
+   */
+
+  let _seed = 0;
+
+  /**
+   * Generates a random number between min and max (inclusive) with optional decimal precision.
+   * @param  {Number} [min=0]
+   * @param  {Number} [max=1]
+   * @param  {Number} [decimalLength=0]
+   * @return {Number}
+   */
+  const randomNumber = (min = 0, max = 1, decimalLength = 0) => {
+    const m = 10 ** decimalLength;
+    return Math.floor((Math.random() * (max - min + (1 / m)) + min) * m) / m;
+  };
+
+  /**
+   * Creates a seeded pseudorandom generator with the same API as random. Positional args draw a number,
+   * a params object draws a number, or a per target generator with perTarget. min, max and decimals can
+   * be overridden per call.
+   *
+   * @param  {Number} [seed] The seed value, undefined advances a shared counter.
+   * @param  {Number} [seededMin=0] Default minimum of the returned generator.
+   * @param  {Number} [seededMax=1] Default maximum of the returned generator.
+   * @param  {Number} [seededDecimalLength=0] Default decimal places of the returned generator.
+   */
+  const createSeededRandom = (seed, seededMin = 0, seededMax = 1, seededDecimalLength = 0) => {
+    let t = seed === undefined ? _seed++ : seed;
+    const draw = (min, max, decimalLength) => {
+      t += 0x6D2B79F5;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      const m = 10 ** decimalLength;
+      return Math.floor(((((t ^ t >>> 14) >>> 0) / 4294967296) * (max - min + (1 / m)) + min) * m) / m;
+    };
+    /**
+     * @overload
+     * @param {Number} [min]
+     * @param {Number} [max]
+     * @param {Number} [decimalLength]
+     * @return {Number}
+     *
+     * @overload
+     * @param {RandomParams & {
+     *   perTarget: true,
+     * }} opts
+     * @return {() => Number}
+     *
+     * @overload
+     * @param {RandomParams & {
+     *   perTarget?: false,
+     * }} opts
+     * @return {Number}
+     *
+     * @overload
+     * @param {RandomParams} opts
+     * @return {Number | (() => Number)}
+     *
+     * @param {Number|RandomParams} [minOrOpts]
+     * @param {Number} [max]
+     * @param {Number} [decimalLength]
+     * @return {Number | (() => Number)}
+     */
+    function rng(minOrOpts = seededMin, max = seededMax, decimalLength = seededDecimalLength) {
+      if (minOrOpts !== null && typeof minOrOpts === 'object') {
+        const opts = minOrOpts;
+        const optsMin = opts.min == null ? seededMin : opts.min;
+        const optsMax = opts.max == null ? seededMax : opts.max;
+        const optsDecimals = opts.decimals == null ? seededDecimalLength : opts.decimals;
+        return opts.perTarget ? () => draw(optsMin, optsMax, optsDecimals) : draw(optsMin, optsMax, optsDecimals);
+      }
+      return draw(minOrOpts, max, decimalLength);
+    }
+    return rng;
+  };
+
+  /**
+   * Creates the per draw generator for a params object, seeded when seed is a number, unseeded otherwise.
+   * @param  {RandomParams} opts
+   * @return {() => Number}
+   */
+  const createRandomGenerator = (opts) => {
+    const min = opts.min == null ? 0 : opts.min;
+    const max = opts.max == null ? 1 : opts.max;
+    const decimals = opts.decimals == null ? 0 : opts.decimals;
+    if (opts.seed === undefined || opts.seed === false) return () => randomNumber(min, max, decimals);
+    const rng = createSeededRandom(/** @type {Number} */(opts.seed), min, max, decimals);
+    return () => /** @type {Number} */(rng());
+  };
+
+  /**
+   * Draws one value, or returns a per target generator when perTarget is set.
+   * @param {RandomParams} opts
+   */
+  const resolveRandomFromOpts = (opts) => {
+    const generator = createRandomGenerator(opts);
+    return opts.perTarget ? generator : generator();
+  };
+
+  const randomTweakable = makeTweakable('Random', 'random', resolveRandomFromOpts);
+
+  /**
+   * Generates a random number between min and max (inclusive) with optional decimal precision. Passing a
+   * params object instead of positional args returns a value shared across targets, or a per target
+   * generator when perTarget is true.
+   *
+   * @overload
+   * @param {Number} [min]
+   * @param {Number} [max]
+   * @param {Number} [decimalLength]
+   * @return {Number}
+   *
+   * @overload
+   * @param {RandomParams & {
+   *   perTarget: true,
+   * }} opts
+   * @return {() => Number}
+   *
+   * @overload
+   * @param {RandomParams & {
+   *   perTarget?: false,
+   * }} opts
+   * @return {Number}
+   *
+   * @overload
+   * @param {RandomParams} opts
+   * @return {Number | (() => Number)}
+   *
+   * @param  {Number|RandomParams} [min=0] The minimum value, or a params object.
+   * @param  {Number} [max=1] The maximum value, inclusive.
+   * @param  {Number} [decimalLength=0] Number of decimal places to round to.
+   * @return {Number | (() => Number)} A number, or a per target generator.
+   */
+  function random(min = 0, max = 1, decimalLength = 0) {
+    if (min !== null && typeof min === 'object') return randomTweakable(/** @type {RandomParams} */(min));
+    return randomNumber(/** @type {Number} */(min), max, decimalLength);
+  }
+
+  /**
+   * Picks a random element from an array or a string
+   *
+   * @template T
+   * @overload
+   * @param {readonly T[]} items
+   * @param {RandomFunction} [rnd]
+   * @return {T}
+   *
+   * @overload
+   * @param {String} items
+   * @param {RandomFunction} [rnd]
+   * @return {String}
+   *
+   * @template T
+   * @overload
+   * @param {String | readonly T[]} items
+   * @param {RandomFunction} [rnd]
+   * @return {String | T}
+   *
+   * @template T
+   * @param    {String | readonly T[]} items - The array or string to pick from
+   * @param    {RandomFunction} [rng] - Optional RNG, defaults to random
+   * @return   {String | T} A random element from the array or character from the string
+   */
+  const randomPick = (items, rng = /** @type {RandomFunction} */(random)) => items[rng(0, items.length - 1)];
+
+  /**
+   * Shuffles an array in-place using the Fisher-Yates algorithm
+   * Adapted from https://bost.ocks.org/mike/shuffle/
+   *
+   * @param  {Array} items - The array to shuffle (will be modified in-place)
+   * @param  {RandomFunction} [rng] - Optional RNG, defaults to random
+   * @return {Array} The same array reference, now shuffled
+   */
+  const shuffle = (items, rng = /** @type {RandomFunction} */(random)) => {
+    let m = items.length, t, i;
+    while (m) { i = rng(0, --m); t = items[m]; items[m] = items[i]; items[i] = t; }
+    return items;
+  };
+
   
 
   /**
    * Generate random steps
    * @param  {Number} [length] - The number of steps
    * @param  {Number} [randomness] - How strong the randomness is
+   * @param  {Number|false} [seed] - A number repeats the same steps at each call, false or omitted draws new ones
    * @return {EasingFunction}
    */
-  const irregularFactory = (length = 10, randomness = 1) => {
+  const irregularFactory = (length = 10, randomness = 1, seed) => {
+    // Keep one step below a length of 2 so the ease still reaches 1.
+    const total = max(length - 1, 1);
+    const draw = isNum(seed) ? createSeededRandom(seed, 0, 1, 9) : Math.random;
     const values = [0];
-    const total = length - 1;
-    for (let i = 1; i < total; i++) {
-      const previousValue = values[i - 1];
-      const spacing = i / total;
-      const segmentEnd = (i + 1) / total;
-      const randomVariation = spacing + (segmentEnd - spacing) * Math.random();
-      // Mix the even spacing and random variation based on the randomness parameter
-      const randomValue = spacing * (1 - randomness) + randomVariation * randomness;
-      values.push(clamp$1(randomValue, previousValue, 1));
-    }
-    values.push(1);
-    return linearFactory(...values);
+    // Give each step a random speed, so the progress stalls and surges around a constant pace and never holds still or reaches 1 early.
+    // Raise each draw to randomness, so a higher randomness makes more slow steps and 0 gives every step the same speed.
+    for (let i = 0; i < total; i++) values.push(values[i] + pow(draw(), randomness));
+    const sum = values[total];
+    return linearFactory(...values.map(value => value / sum));
   };
 
   /** Creates an easing that moves in random steps. */
@@ -8462,17 +8909,17 @@
     return `linear(${points.join(', ')})`;
   };
 
-  const WAAPIEasesLookups = {};
+  /** @type {Record<String, String>} */
+  const WAAPIEasesLookups = Object.create(null);
 
   /**
    * @param  {EasingParam} ease
    * @return {String}
    */
   const parseWAAPIEasing = (ease) => {
-    let parsedEase = WAAPIEasesLookups[ease];
-    if (parsedEase) return parsedEase;
-    parsedEase = 'linear';
+    let parsedEase = 'linear';
     if (isStr(ease)) {
+      if (WAAPIEasesLookups[ease]) return WAAPIEasesLookups[ease];
       if (
         stringStartsWith(ease, 'linear') ||
         stringStartsWith(ease, 'cubic-') ||
@@ -8484,7 +8931,7 @@
         parsedEase = toLowerCase(ease);
       } else {
         const parsed = parseEaseString(ease);
-        if (isFnc(parsed)) parsedEase = parsed === none ? 'linear' : easingToLinear(parsed);
+        parsedEase = parsed === none ? 'linear' : easingToLinear(parsed);
       }
       // Only cache string based easing name, otherwise function arguments get lost
       WAAPIEasesLookups[ease] = parsedEase;
@@ -8606,7 +9053,6 @@
       const direction = alternate ? reversed ? 'alternate-reverse' : 'alternate' : reversed ? 'reverse' : 'normal';
       /** @type {FillMode} */
       const fill = 'both'; // We use 'both' here because the animation can be reversed during playback
-      const timeScale = (globals.timeScale === 1 ? 1 : K);
 
       /** @type {DOMTargetsArray}] */
       this.targets = parsedTargets;
@@ -8617,7 +9063,7 @@
       /** @type {Callback<this>} */
       this.onComplete = params.onComplete || /** @type {Callback<WAAPIAnimation>} */(/** @type {unknown} */(globals.defaults.onComplete));
       /** @type {Number} */
-      this.duration = 0;
+      this._duration = 0;
       /** @type {Boolean} */
       this.muteCallbacks = false;
       /** @type {Boolean} */
@@ -8656,9 +9102,9 @@
         const easing = parseWAAPIEasing(keyEasing);
 
         /** @type {Number} */
-        const duration = (spring ? /** @type {Spring} */(spring).settlingDuration : getFunctionValue(setValue(params.duration, globals.defaults.duration), $el, i, parsedTargets, null)) * timeScale;
+        const duration = spring ? /** @type {Spring} */(spring)._settlingDuration : toMs(getFunctionValue(setValue(params.duration, globals.defaults.duration), $el, i, parsedTargets, null));
         /** @type {Number} */
-        const delay = getFunctionValue(setValue(params.delay, globals.defaults.delay), $el, i, parsedTargets, null) * timeScale;
+        const delay = toMs(getFunctionValue(setValue(params.delay, globals.defaults.delay), $el, i, parsedTargets, null));
         /** @type {CompositeOperation} */
         const composite = /** @type {CompositeOperation} */(setValue(params.composition, 'replace'));
 
@@ -8684,9 +9130,9 @@
             const to = /** @type {WAAPITweenOptions} */(tweenOptions).to;
             const from = /** @type {WAAPITweenOptions} */(tweenOptions).from;
             /** @type {Number} */
-            tweenParams.duration = (tweenOptionsSpring ? /** @type {Spring} */(tweenOptionsSpring).settlingDuration : getFunctionValue(setValue(tweenOptions.duration, duration), $el, i, parsedTargets, null)) * timeScale;
+            tweenParams.duration = tweenOptionsSpring ? /** @type {Spring} */(tweenOptionsSpring)._settlingDuration : isUnd(tweenOptions.duration) ? duration : toMs(getFunctionValue(tweenOptions.duration, $el, i, parsedTargets, null));
             /** @type {Number} */
-            tweenParams.delay = getFunctionValue(setValue(tweenOptions.delay, delay), $el, i, parsedTargets, null) * timeScale;
+            tweenParams.delay = isUnd(tweenOptions.delay) ? delay : toMs(getFunctionValue(tweenOptions.delay, $el, i, parsedTargets, null));
             /** @type {CompositeOperation} */
             tweenParams.composite = /** @type {CompositeOperation} */(setValue(tweenOptions.composition, composite));
             /** @type {String} */
@@ -8759,27 +9205,30 @@
       this.forEach(anim => anim.playbackRate = speed);
     }
 
+    get duration() {
+      return fromMs(this._duration);
+    }
+
     get currentTime() {
       const controlAnimation = this.controlAnimation;
-      const timeScale = globals.timeScale;
       if (this.completed) return controlAnimation && controlAnimation.playbackRate < 0 ? 0 : this.duration;
-      return controlAnimation ? +controlAnimation.currentTime * (timeScale === 1 ? 1 : timeScale) : 0;
+      return controlAnimation ? fromMs(+controlAnimation.currentTime) : 0;
     }
 
     set currentTime(time) {
-      const t = time * (globals.timeScale === 1 ? 1 : K);
-      const mutedBoundary = !this.persist && this.muteCallbacks && (t <= 0 || t >= this.duration);
+      const t = toMs(time);
+      const mutedBoundary = !this.persist && this.muteCallbacks && (t <= 0 || t >= this._duration);
       this.forEach(anim => {
         // Pause before the seek so no finish event fires and a pending reverse applies on assignment.
         if (mutedBoundary) {
           anim.pause();
-        } else if (!this.persist && (t >= this.duration || anim.playbackRate < 0 && t <= 0)) {
+        } else if (!this.persist && (t >= this._duration || anim.playbackRate < 0 && t <= 0)) {
           // Paused native animations do not emit finish events, even at the end.
           anim.play();
         }
         anim.currentTime = t;
         if (mutedBoundary) {
-          if (anim.playbackRate < 0 ? t <= 0 : t >= this.duration) {
+          if (anim.playbackRate < 0 ? t <= 0 : t >= this._duration) {
             this.completed = this.paused = true;
           } else if (!this.paused) {
             anim.play();
@@ -8795,7 +9244,7 @@
     }
 
     set progress(progress) {
-      this.forEach(anim => anim.currentTime = progress * this.duration || 0);
+      this.forEach(anim => anim.currentTime = progress * this._duration || 0);
     }
 
     resume() {
@@ -8859,11 +9308,6 @@
       this.muteCallbacks = true; // This prevents triggering the onComplete callback and resolving the Promise
       this.commitStyles().forEach('cancel');
       this.animations.length = 0; // Needed to release all animations from memory
-      requestAnimationFrame(() => {
-        this.targets.forEach(($el) => { // Needed to avoid unecessary inline transorms
-          if ($el.style.transform === 'none') $el.style.removeProperty('transform');
-        });
-      });
       return this;
     }
 
@@ -8977,6 +9421,8 @@
    *   clientTop: Number,
    *   width: Number,
    *   height: Number,
+   *   originX: Number,
+   *   originY: Number,
    * }} LayoutNodeProperties
    */
 
@@ -8996,6 +9442,7 @@
    * @property {Boolean} isTarget
    * @property {Boolean} isEntering
    * @property {Boolean} isLeaving
+   * @property {Boolean} isScaling
    * @property {Boolean} hasTransform
    * @property {Array<String>} inlineStyles
    * @property {String|null} inlineTransforms
@@ -9018,6 +9465,8 @@
    * @property {Boolean} measuredIsVisible
    * @property {Boolean} measuredIsRemoved
    * @property {Boolean} measuredIsInsideRoot
+   * @property {Boolean} measuredIsScalable
+   * @property {Boolean} measuredFillsBox
    * @property {LayoutNodeProperties} properties
    * @property {LayoutNode|null} _head
    * @property {LayoutNode|null} _tail
@@ -9172,6 +9621,7 @@
     node.isTarget = false;
     node.isEntering = false;
     node.isLeaving = false;
+    node.isScaling = false;
     node.isInlined = false;
     node.hasTransform = false;
     node.inlineStyles = [];
@@ -9194,6 +9644,8 @@
     node.measuredIsVisible = false;
     node.measuredIsRemoved = false;
     node.measuredIsInsideRoot = false;
+    node.measuredIsScalable = false;
+    node.measuredFillsBox = false;
     node.properties = /** @type {LayoutNodeProperties} */({
       transform: 'none',
       x: 0,
@@ -9204,6 +9656,8 @@
       clientTop: 0,
       width: 0,
       height: 0,
+      originX: 0,
+      originY: 0,
     });
     node.layout.properties.forEach(prop => node.properties[prop] = 0);
     node._head = null;
@@ -9212,6 +9666,36 @@
     node._next = null;
     return node;
   };
+
+  const scalableTags = ['IMG', 'VIDEO', 'CANVAS'];
+
+  /**
+   * An image, a video, or a canvas that draws only its content, scaled to its box. Its children,
+   * like the sources of a video, never draw. A scale of its new box then shows its old box exactly,
+   * like a 600px wide photo shown at 300px with a scale of 0.5. A decoration measured in pixels,
+   * like a 1px border, would scale too, so it disqualifies the element.
+   * @param {DOMTarget} $el
+   * @param {CSSStyleDeclaration} style
+   * @param {String} transform The computed transform, read before the measure mutes it
+   * @return {Boolean}
+   */
+  const isScalableElement = ($el, style, transform) =>
+    scalableTags.includes($el.tagName) &&
+    style.paddingTop === '0px' && style.paddingRight === '0px' && style.paddingBottom === '0px' && style.paddingLeft === '0px' &&
+    style.borderTopWidth === '0px' && style.borderRightWidth === '0px' && style.borderBottomWidth === '0px' && style.borderLeftWidth === '0px' &&
+    style.borderRadius === '0px' &&
+    style.boxShadow === 'none' &&
+    style.outlineStyle === 'none' &&
+    style.filter === 'none' &&
+    style.backdropFilter === 'none' &&
+    style.clipPath === 'none' &&
+    style.maskImage === 'none' &&
+    style.backgroundImage === 'none' &&
+    style.objectFit !== 'none' && style.objectFit !== 'scale-down' &&
+    !style.objectPosition.includes('px') &&
+    style.scale === 'none' &&
+    style.rotate === 'none' &&
+    !transform.startsWith('matrix3d');
 
   /**
    * @param {LayoutNode} node
@@ -9244,6 +9728,8 @@
     node.measuredHasVisibilityHidden = computedStyle.visibility === 'hidden';
     node.measuredIsVisible = !(node.measuredHasDisplayNone || node.measuredHasVisibilityHidden);
     node.measuredIsRemoved = node.measuredHasDisplayNone || node.measuredHasVisibilityHidden || parentNotRendered;
+    node.measuredIsScalable = !skipMeasurements && isScalableElement($measure, computedStyle, computedTransforms);
+    node.measuredFillsBox = node.measuredIsScalable && computedStyle.objectFit === 'fill';
     // Check if element has adjacent text that would reflow when taken out of flow
     let hasAdjacentText = false;
     let s = $el.previousSibling;
@@ -9329,6 +9815,9 @@
     properties.y = absoluteTop;
     properties.width = width;
     properties.height = height;
+    const origin = node.measuredIsScalable ? computedStyle.transformOrigin.split(' ') : null;
+    properties.originX = origin ? parseFloat(origin[0]) : 0;
+    properties.originY = origin ? parseFloat(origin[1]) : 0;
     return node;
   };
 
@@ -9452,10 +9941,80 @@
     targetNode.measuredIsRemoved = node.measuredIsRemoved;
     targetNode.measuredHasDisplayNone = node.measuredHasDisplayNone;
     targetNode.measuredHasVisibilityHidden = node.measuredHasVisibilityHidden;
+    targetNode.measuredIsScalable = node.measuredIsScalable;
+    targetNode.measuredFillsBox = node.measuredFillsBox;
     targetNode.hasDisplayNone = node.hasDisplayNone;
     targetNode.isInlined = node.isInlined;
     targetNode.hasVisibilityHidden = node.hasVisibilityHidden;
     return targetNode;
+  };
+
+  /**
+   * @param {DOMTarget} $el
+   * @param {LayoutNodeProperties} properties
+   */
+  const setElementSize = ($el, properties) => {
+    const style = $el.style;
+    style.width = `${properties.width}px`;
+    style.height = `${properties.height}px`;
+    // Overrides user defined min and max to prevents width and height clamping
+    style.minWidth = `auto`;
+    style.minHeight = `auto`;
+    style.maxWidth = `none`;
+    style.maxHeight = `none`;
+  };
+
+  /**
+   * Whether a scale of the new box shows the old box exactly, at every frame. Content that fills its
+   * box stretches with it at any aspect ratio, like a 40 by 30 canvas that becomes 120 by 30. Other
+   * content, cropped or letterboxed by object-fit, needs the same aspect ratio within 1%.
+   * @param {LayoutNode} oldNode
+   * @param {LayoutNode} newNode
+   * @return {Boolean}
+   */
+  const canScaleBetween = (oldNode, newNode) => {
+    const { width: oldWidth, height: oldHeight } = oldNode.properties;
+    const { width: newWidth, height: newHeight } = newNode.properties;
+    if (!oldNode.measuredIsScalable || !newNode.measuredIsScalable || !oldWidth || !oldHeight || !newWidth || !newHeight) return false;
+    if (oldNode.measuredFillsBox && newNode.measuredFillsBox) return true;
+    const ratio = (oldWidth / newWidth) / (oldHeight / newHeight);
+    return ratio > .99 && ratio < 1.01;
+  };
+
+  /**
+   * The transform of a scaling node: its own transform, then the scale that gives its new box the
+   * size of the box in the given state. Both keyframes take the same list of functions, so they
+   * interpolate pairwise.
+   * @param {String} transform
+   * @param {Number} scaleX
+   * @param {Number} scaleY
+   * @return {String}
+   */
+  const getScaledTransform = (transform, scaleX, scaleY) => `${transform === 'none' ? 'matrix(1, 0, 0, 1, 0, 0)' : transform} scale(${scaleX}, ${scaleY})`;
+
+  /**
+   * @param {LayoutNodeProperties} oldProperties
+   * @param {LayoutNodeProperties} newProperties
+   * @return {String}
+   */
+  const getScaledStartTransform = (oldProperties, newProperties) => getScaledTransform(/** @type {String} */(oldProperties.transform), oldProperties.width / newProperties.width, oldProperties.height / newProperties.height);
+
+  /**
+   * The translate that puts the new box of a scaling node, with its start transform, exactly over
+   * its old box. The scale and the old transform act around the transform origin of the new box,
+   * so the position moves by the difference between the two origins.
+   * @param {LayoutNodeProperties} oldProperties
+   * @param {LayoutNodeProperties} newProperties
+   * @return {String}
+   */
+  const getScaledStartTranslate = (oldProperties, newProperties) => {
+    const { a, b, c, d } = new DOMMatrix(/** @type {String} */(oldProperties.transform));
+    // The new origin scaled to the old size, measured from the old origin
+    const scaledOriginX = oldProperties.width / newProperties.width * newProperties.originX - oldProperties.originX;
+    const scaledOriginY = oldProperties.height / newProperties.height * newProperties.originY - oldProperties.originY;
+    const x = oldProperties.x + oldProperties.originX - newProperties.originX + a * scaledOriginX + c * scaledOriginY;
+    const y = oldProperties.y + oldProperties.originY - newProperties.originY + b * scaledOriginX + d * scaledOriginY;
+    return `${x}px ${y}px`;
   };
 
   class LayoutSnapshot {
@@ -9834,7 +10393,7 @@
       const leaveToSplitParams = splitPropertiesFromParams(params.leaveTo);
       const transitionProperties = params.properties;
       /** @type {Number|FunctionValue} */
-      params.duration = setValue(params.duration, 350);
+      params.duration = setValue(params.duration, fromMs(350));
       /** @type {Number|FunctionValue} */
       params.delay = setValue(params.delay, 0);
       /** @type {EasingParam|FunctionValue} */
@@ -10017,9 +10576,15 @@
           restoreNodeVisualState(node);
           restoreNodeInlineStyles(node);
         });
+        // The record removed the inline transforms to measure, so put back the ones of the new state
         for (let i = 0, l = transformed.length; i < l; i++) {
           const $el = transformed[i];
-          $el.style.transform = newState.getComputedValue($el, 'transform');
+          const inlineTransforms = newState.getNode($el).inlineTransforms;
+          if (inlineTransforms) {
+            $el.style.transform = inlineTransforms;
+          } else {
+            $el.style.removeProperty('transform');
+          }
         }
         if (this.root.classList.contains('is-animated')) {
           this.root.classList.remove('is-animated');
@@ -10259,7 +10824,9 @@
         // const hiddenStateChanged = (topLevelAdded || newlyRemoved) && wasRemovedBefore !== isRemovedNow;
 
         if (node.isTarget && (!node.measuredIsRemoved && oldStateNode.measuredIsVisible || node.measuredIsRemoved && node.measuredIsVisible)) {
-          if (nodeProperties.transform !== 'none' || oldStateNodeProperties.transform !== 'none') {
+          // A scale changes the size on the compositor. A width and height animation draws the element again on each frame.
+          node.isScaling = node.sizeChanged && node !== rootNode && !node.isEntering && !node.isLeaving && !node.isInlined && canScaleBetween(oldStateNode, node);
+          if (nodeProperties.transform !== 'none' || oldStateNodeProperties.transform !== 'none' || node.isScaling) {
             node.hasTransform = true;
             transformed.push($el);
           }
@@ -10297,7 +10864,7 @@
 
       timeline = this.timeline = createTimeline(tlParams);
 
-      // Imediatly return the timeline if no layout changes detected
+      // Immediately return the timeline if no layout changes detected
       if (!animated.length && !transformed.length && !swapping.length) {
         // Make sure to restore all CSS transition if no animation
         restoreLayoutTransition(this.transitionMuteStore);
@@ -10337,14 +10904,8 @@
               $el.style.top = '0px';
             }
           }
-          // Animate dimensions for all elements (including inlined)
-          $el.style.width = `${oldNodeState.width}px`;
-          $el.style.height = `${oldNodeState.height}px`;
-          // Overrides user defined min and max to prevents width and height clamping
-          $el.style.minWidth = `auto`;
-          $el.style.minHeight = `auto`;
-          $el.style.maxWidth = `none`;
-          $el.style.maxHeight = `none`;
+          // Animate dimensions for all elements (including inlined), a scaling element takes its new size and scales from its old one
+          setElementSize($el, newNode.isScaling ? newNode.properties : oldNodeState);
         }
 
         // Restore the scroll position if the oldState differs from the current state
@@ -10365,11 +10926,11 @@
           const animatedProps = {
             composition: 'none',
           };
-          if (oldNodeState.width !== newNodeState.width) {
+          if (!newNode.isScaling && oldNodeState.width !== newNodeState.width) {
             animatedProps.width = [oldNodeState.width, newNodeState.width];
             nodeHasChanged = true;
           }
-          if (oldNodeState.height !== newNodeState.height) {
+          if (!newNode.isScaling && oldNodeState.height !== newNodeState.height) {
             animatedProps.height = [oldNodeState.height, newNodeState.height];
             nodeHasChanged = true;
           }
@@ -10400,13 +10961,7 @@
           const $el = swapping[i];
           const oldNode = oldState.getNode($el);
           const oldNodeProps = oldNode.properties;
-          $el.style.width = `${oldNodeProps.width}px`;
-          $el.style.height = `${oldNodeProps.height}px`;
-          // Overrides user defined min and max to prevents width and height clamping
-          $el.style.minWidth = `auto`;
-          $el.style.minHeight = `auto`;
-          $el.style.maxWidth = `none`;
-          $el.style.maxHeight = `none`;
+          setElementSize($el, oldNodeProps);
           // We don't animate the position of inlined elements
           if (!oldNode.isInlined) {
             $el.style.translate = `${oldNodeProps.x}px ${oldNodeProps.y}px`;
@@ -10423,13 +10978,7 @@
           const newNode = newState.getNode($el);
           const newNodeProps = newNode.properties;
           this.timeline.call(() => {
-            $el.style.width = `${newNodeProps.width}px`;
-            $el.style.height = `${newNodeProps.height}px`;
-            // Overrides user defined min and max to prevents width and height clamping
-            $el.style.minWidth = `auto`;
-            $el.style.minHeight = `auto`;
-            $el.style.maxWidth = `none`;
-            $el.style.maxHeight = `none`;
+            setElementSize($el, newNodeProps);
             // Don't set translate for inlined elements (to avoid text reflow)
             if (!newNode.isInlined) {
               $el.style.translate = `${newNodeProps.x}px ${newNodeProps.y}px`;
@@ -10468,11 +11017,14 @@
         for (let i = 0; i < transformedLength; i++) {
           const $el = transformed[i];
           const node = newState.getNode($el);
+          const oldProperties = oldState.getNode($el).properties;
+          if (node.isScaling) {
+            $el.style.translate = getScaledStartTranslate(oldProperties, node.properties);
           // Don't set translate for inlined elements (to avoid text reflow)
-          if (!node.isInlined) {
-            $el.style.translate = `${oldState.getComputedValue($el, 'x')}px ${oldState.getComputedValue($el, 'y')}px`;
+          } else if (!node.isInlined) {
+            $el.style.translate = `${oldProperties.x}px ${oldProperties.y}px`;
           }
-          $el.style.transform = oldState.getComputedValue($el, 'transform');
+          $el.style.transform = node.isScaling ? getScaledStartTransform(oldProperties, node.properties) : oldProperties.transform;
           if (animatedSwap.includes($el)) {
             node.ease = getFunctionValue(swapAtParams.ease, $el, node.index, node.targets, null);
             node.duration = getFunctionValue(swapAtParams.duration, $el, node.index, node.targets, null);
@@ -10487,9 +11039,10 @@
           },
           transform: (/** @type {HTMLElement} */$el) => {
             const newValue = newState.getComputedValue($el, 'transform');
-            if (!animatedSwap.includes($el)) return newValue;
             const oldValue = oldState.getComputedValue($el, 'transform');
             const node = newState.getNode($el);
+            if (node.isScaling) return [getScaledStartTransform(oldState.getNode($el).properties, node.properties), getScaledTransform(/** @type {String} */(newValue), 1, 1)];
+            if (!animatedSwap.includes($el)) return [oldValue, newValue];
             return [oldValue, getFunctionValue(swapAtProps.transform, $el, node.index, node.targets, null), newValue]
           },
           autoplay: false,
@@ -10530,8 +11083,6 @@
 
   const numberUtils = numberImports; // Needed to keep the import when bundling
 
-  const chainables = {};
-
   /**
    * @callback UtilityFunction
    * @param {...*} args
@@ -10565,15 +11116,10 @@
 
   /**
    * @param {UtilityFunction} fn
-   * @param {String} name
    * @param {Number} [right]
    * @return {function(...(Number|String)): UtilityFunction}
    */
-  const makeChainable = (name, fn, right = 0) => {
-    const chained = (...args) => (args.length < fn.length ? chain(curry(fn, right)) : fn)(...args);
-    if (!chainables[name]) chainables[name] = chained;
-    return chained;
-  };
+  const makeChainable = (fn, right = 0) => (...args) => (args.length < fn.length ? chain(curry(fn, right)) : fn)(...args);
 
   /**
    * @typedef {Object} ChainablesMap
@@ -10608,7 +11154,7 @@
    * @param {Number} decimalLength - Number of decimal places
    * @return {ChainableUtil}
    */
-  const roundPad = /** @type {typeof numberUtils.roundPad & ChainedRoundPad} */(makeChainable('roundPad', numberUtils.roundPad));
+  const roundPad = /** @type {typeof numberUtils.roundPad & ChainedRoundPad} */(makeChainable(numberUtils.roundPad));
 
   /**
    * @callback ChainedPadStart
@@ -10616,7 +11162,7 @@
    * @param {String} padString - String to pad with
    * @return {ChainableUtil}
    */
-  const padStart = /** @type {typeof numberUtils.padStart & ChainedPadStart} */(makeChainable('padStart', numberUtils.padStart));
+  const padStart = /** @type {typeof numberUtils.padStart & ChainedPadStart} */(makeChainable(numberUtils.padStart));
 
   /**
    * @callback ChainedPadEnd
@@ -10624,7 +11170,7 @@
    * @param {String} padString - String to pad with
    * @return {ChainableUtil}
    */
-  const padEnd = /** @type {typeof numberUtils.padEnd & ChainedPadEnd} */(makeChainable('padEnd', numberUtils.padEnd));
+  const padEnd = /** @type {typeof numberUtils.padEnd & ChainedPadEnd} */(makeChainable(numberUtils.padEnd));
 
   /**
    * @callback ChainedWrap
@@ -10632,7 +11178,7 @@
    * @param {Number} max - Maximum boundary
    * @return {ChainableUtil}
    */
-  const wrap = /** @type {typeof numberUtils.wrap & ChainedWrap} */(makeChainable('wrap', numberUtils.wrap));
+  const wrap = /** @type {typeof numberUtils.wrap & ChainedWrap} */(makeChainable(numberUtils.wrap));
 
   /**
    * @callback ChainedMapRange
@@ -10642,26 +11188,26 @@
    * @param {Number} outHigh - Output range maximum
    * @return {ChainableUtil}
    */
-  const mapRange = /** @type {typeof numberUtils.mapRange & ChainedMapRange} */(makeChainable('mapRange', numberUtils.mapRange));
+  const mapRange = /** @type {typeof numberUtils.mapRange & ChainedMapRange} */(makeChainable(numberUtils.mapRange));
 
   /**
    * @callback ChainedDegToRad
    * @return {ChainableUtil}
    */
-  const degToRad = /** @type {typeof numberUtils.degToRad & ChainedDegToRad} */(makeChainable('degToRad', numberUtils.degToRad));
+  const degToRad = /** @type {typeof numberUtils.degToRad & ChainedDegToRad} */(makeChainable(numberUtils.degToRad));
 
   /**
    * @callback ChainedRadToDeg
    * @return {ChainableUtil}
    */
-  const radToDeg = /** @type {typeof numberUtils.radToDeg & ChainedRadToDeg} */(makeChainable('radToDeg', numberUtils.radToDeg));
+  const radToDeg = /** @type {typeof numberUtils.radToDeg & ChainedRadToDeg} */(makeChainable(numberUtils.radToDeg));
 
   /**
    * @callback ChainedSnap
    * @param {Number|Array<Number>} increment - Step size or array of snap points
    * @return {ChainableUtil}
    */
-  const snap = /** @type {typeof numberUtils.snap & ChainedSnap} */(makeChainable('snap', numberUtils.snap));
+  const snap = /** @type {typeof numberUtils.snap & ChainedSnap} */(makeChainable(numberUtils.snap));
 
   /**
    * @callback ChainedClamp
@@ -10669,14 +11215,14 @@
    * @param {Number} max - Maximum boundary
    * @return {ChainableUtil}
    */
-  const clamp = /** @type {typeof numberUtils.clamp & ChainedClamp} */(makeChainable('clamp', numberUtils.clamp));
+  const clamp = /** @type {typeof numberUtils.clamp & ChainedClamp} */(makeChainable(numberUtils.clamp));
 
   /**
    * @callback ChainedRound
    * @param {Number} decimalLength - Number of decimal places
    * @return {ChainableUtil}
    */
-  const round = /** @type {typeof numberUtils.round & ChainedRound} */(makeChainable('round', numberUtils.round));
+  const round = /** @type {typeof numberUtils.round & ChainedRound} */(makeChainable(numberUtils.round));
 
   /**
    * @callback ChainedLerp
@@ -10684,210 +11230,19 @@
    * @param {Number} end - Ending value
    * @return {ChainableUtil}
    */
-  const lerp = /** @type {typeof numberUtils.lerp & ChainedLerp} */(makeChainable('lerp', numberUtils.lerp, 1));
+  const lerp = /** @type {typeof numberUtils.lerp & ChainedLerp} */(makeChainable(numberUtils.lerp, 1));
 
   /**
    * @callback ChainedDamp
    * @param {Number} start - Starting value
    * @param {Number} end - Target value
-   * @param {Number} deltaTime - Delta time in ms
+   * @param {Number} deltaTime - Delta time in the time unit of engine.timeUnit
    * @return {ChainableUtil}
    */
-  const damp = /** @type {typeof numberUtils.damp & ChainedDamp} */(makeChainable('damp', numberUtils.damp, 1));
+  const damp = /** @type {typeof numberUtils.damp & ChainedDamp} */(makeChainable((/** @type {Number} */start, /** @type {Number} */end, /** @type {Number} */deltaTime, /** @type {Number} */factor) => numberUtils.damp(start, end, toMs(deltaTime), factor), 1));
 
-  /**
-   * @typedef {Object} RandomParams
-   * @property {Number} [min]
-   * @property {Number} [max]
-   * @property {Number} [decimals]
-   * @property {Number|false} [seed] A number seeds a deterministic sequence, false or omitted is unseeded.
-   * @property {Boolean} [perTarget] When true the call returns a generator anime invokes once per target.
-   */
-
-  /**
-   * A 2-arg numeric RNG, the form randomPick and shuffle call.
-   * @callback RandomFunction
-   * @param {Number} min
-   * @param {Number} max
-   * @return {Number}
-   */
-
-  let _seed = 0;
-
-  /**
-   * Generates a random number between min and max (inclusive) with optional decimal precision.
-   * @param  {Number} [min=0]
-   * @param  {Number} [max=1]
-   * @param  {Number} [decimalLength=0]
-   * @return {Number}
-   */
-  const randomNumber = (min = 0, max = 1, decimalLength = 0) => {
-    const m = 10 ** decimalLength;
-    return Math.floor((Math.random() * (max - min + (1 / m)) + min) * m) / m;
-  };
-
-  /**
-   * Creates a seeded pseudorandom generator with the same API as random. Positional args draw a number,
-   * a params object draws a number, or a per target generator with perTarget. min, max and decimals can
-   * be overridden per call.
-   *
-   * @param  {Number} [seed] The seed value, undefined advances a shared counter.
-   * @param  {Number} [seededMin=0] Default minimum of the returned generator.
-   * @param  {Number} [seededMax=1] Default maximum of the returned generator.
-   * @param  {Number} [seededDecimalLength=0] Default decimal places of the returned generator.
-   */
-  const createSeededRandom = (seed, seededMin = 0, seededMax = 1, seededDecimalLength = 0) => {
-    let t = seed === undefined ? _seed++ : seed;
-    const draw = (min, max, decimalLength) => {
-      t += 0x6D2B79F5;
-      t = Math.imul(t ^ t >>> 15, t | 1);
-      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
-      const m = 10 ** decimalLength;
-      return Math.floor(((((t ^ t >>> 14) >>> 0) / 4294967296) * (max - min + (1 / m)) + min) * m) / m;
-    };
-    /**
-     * @overload
-     * @param {Number} [min]
-     * @param {Number} [max]
-     * @param {Number} [decimalLength]
-     * @return {Number}
-     *
-     * @overload
-     * @param {RandomParams & {
-     *   perTarget: true,
-     * }} opts
-     * @return {() => Number}
-     *
-     * @overload
-     * @param {RandomParams & {
-     *   perTarget?: false,
-     * }} opts
-     * @return {Number}
-     *
-     * @overload
-     * @param {RandomParams} opts
-     * @return {Number | (() => Number)}
-     *
-     * @param {Number|RandomParams} [minOrOpts]
-     * @param {Number} [max]
-     * @param {Number} [decimalLength]
-     * @return {Number | (() => Number)}
-     */
-    function rng(minOrOpts = seededMin, max = seededMax, decimalLength = seededDecimalLength) {
-      if (minOrOpts !== null && typeof minOrOpts === 'object') {
-        const opts = minOrOpts;
-        const optsMin = opts.min == null ? seededMin : opts.min;
-        const optsMax = opts.max == null ? seededMax : opts.max;
-        const optsDecimals = opts.decimals == null ? seededDecimalLength : opts.decimals;
-        return opts.perTarget ? () => draw(optsMin, optsMax, optsDecimals) : draw(optsMin, optsMax, optsDecimals);
-      }
-      return draw(minOrOpts, max, decimalLength);
-    }
-    return rng;
-  };
-
-  /**
-   * Creates the per draw generator for a params object, seeded when seed is a number, unseeded otherwise.
-   * @param  {RandomParams} opts
-   * @return {() => Number}
-   */
-  const createRandomGenerator = (opts) => {
-    const min = opts.min == null ? 0 : opts.min;
-    const max = opts.max == null ? 1 : opts.max;
-    const decimals = opts.decimals == null ? 0 : opts.decimals;
-    if (opts.seed === undefined || opts.seed === false) return () => randomNumber(min, max, decimals);
-    const rng = createSeededRandom(/** @type {Number} */(opts.seed), min, max, decimals);
-    return () => /** @type {Number} */(rng());
-  };
-
-  /**
-   * Draws one value, or returns a per target generator when perTarget is set.
-   * @param {RandomParams} opts
-   */
-  const resolveRandomFromOpts = (opts) => {
-    const generator = createRandomGenerator(opts);
-    return opts.perTarget ? generator : generator();
-  };
-
-  const randomTweakable = makeTweakable('Random', 'random', resolveRandomFromOpts);
-
-  /**
-   * Generates a random number between min and max (inclusive) with optional decimal precision. Passing a
-   * params object instead of positional args returns a value shared across targets, or a per target
-   * generator when perTarget is true.
-   *
-   * @overload
-   * @param {Number} [min]
-   * @param {Number} [max]
-   * @param {Number} [decimalLength]
-   * @return {Number}
-   *
-   * @overload
-   * @param {RandomParams & {
-   *   perTarget: true,
-   * }} opts
-   * @return {() => Number}
-   *
-   * @overload
-   * @param {RandomParams & {
-   *   perTarget?: false,
-   * }} opts
-   * @return {Number}
-   *
-   * @overload
-   * @param {RandomParams} opts
-   * @return {Number | (() => Number)}
-   *
-   * @param  {Number|RandomParams} [min=0] The minimum value, or a params object.
-   * @param  {Number} [max=1] The maximum value, inclusive.
-   * @param  {Number} [decimalLength=0] Number of decimal places to round to.
-   * @return {Number | (() => Number)} A number, or a per target generator.
-   */
-  function random(min = 0, max = 1, decimalLength = 0) {
-    if (min !== null && typeof min === 'object') return randomTweakable(/** @type {RandomParams} */(min));
-    return randomNumber(/** @type {Number} */(min), max, decimalLength);
-  }
-
-  /**
-   * Picks a random element from an array or a string
-   *
-   * @template T
-   * @overload
-   * @param {readonly T[]} items
-   * @param {RandomFunction} [rnd]
-   * @return {T}
-   *
-   * @overload
-   * @param {String} items
-   * @param {RandomFunction} [rnd]
-   * @return {String}
-   *
-   * @template T
-   * @overload
-   * @param {String | readonly T[]} items
-   * @param {RandomFunction} [rnd]
-   * @return {String | T}
-   *
-   * @template T
-   * @param    {String | readonly T[]} items - The array or string to pick from
-   * @param    {RandomFunction} [rng] - Optional RNG, defaults to random
-   * @return   {String | T} A random element from the array or character from the string
-   */
-  const randomPick = (items, rng = /** @type {RandomFunction} */(random)) => items[rng(0, items.length - 1)];
-
-  /**
-   * Shuffles an array in-place using the Fisher-Yates algorithm
-   * Adapted from https://bost.ocks.org/mike/shuffle/
-   *
-   * @param  {Array} items - The array to shuffle (will be modified in-place)
-   * @param  {RandomFunction} [rng] - Optional RNG, defaults to random
-   * @return {Array} The same array reference, now shuffled
-   */
-  const shuffle = (items, rng = /** @type {RandomFunction} */(random)) => {
-    let m = items.length, t, i;
-    while (m) { i = rng(0, --m); t = items[m]; items[m] = items[i]; items[i] = t; }
-    return items;
-  };
+  // List the chainables in a literal after the exports, a write per export kept them in every bundle that imports animejs.
+  const chainables = { roundPad, padStart, padEnd, wrap, mapRange, degToRad, radToDeg, snap, clamp, round, lerp, damp };
 
   
 
@@ -10930,6 +11285,7 @@
     let values = [];
     let maxValue = 0;
     let cachedOffset;
+    let timelineOffset;
     let jitterSamples = null;
     const from = params.from;
     const reversed = params.reversed;
@@ -10950,9 +11306,8 @@
     const useProp = params.use;
     const val1 = isRange ? parseNumber(val[0]) : parseNumber(val);
     const val2 = isRange ? parseNumber(val[1]) : 0;
-    const timelineRangeOffset = isRange && val1 > val2 ? val1 - val2 : 0;
     const unitMatch = unitsExecRgx.exec((isRange ? val[1] : val) + emptyString);
-    const start = params.start || 0 + (isRange ? val1 : 0);
+    const start = params.start || 0;
     const seed = params.seed;
     const hasSeed = !isUnd(seed) && seed !== false;
     const rng = hasSeed ? createSeededRandom(seed === true ? 0 : /** @type {Number} */(seed)) : random;
@@ -11120,7 +11475,12 @@
       }
       const spacing = isRange ? (val2 - val1) / maxValue : val1;
       if (isUnd(cachedOffset)) {
-        cachedOffset = tl ? parseTimelinePosition(tl, isUnd(params.start) ? tl.iterationDuration + timelineRangeOffset : start) : /** @type {Number} */(start);
+        // Add the timeline position after the rounding, so a stagger after the end of a timeline starts at that end.
+        const fromTimeline = tl && !isNum(params.start);
+        timelineOffset = fromTimeline ? parseTimelinePosition(tl, params.start) : 0;
+        cachedOffset = fromTimeline ? 0 : /** @type {Number} */(start);
+        // A range adds its first value to the start, a missing start included.
+        if (isRange) cachedOffset += val1;
       }
       /** @type {String|Number} */
       let output = cachedOffset + ((spacing * round$1(values[staggerIndex], 2)) || 0);
@@ -11129,6 +11489,10 @@
         const jitterMagnitude = jitterStart + (jitterEnd - jitterStart) * progress;
         output = /** @type {Number} */(output) + jitterSamples[staggerIndex] * jitterMagnitude;
       }
+      // Round to 7 decimals, so .02 plus 2 times .05 gives .12 and not 0.12000000000000001.
+      output = round$1(/** @type {Number} */(output), 7);
+      // Add in ms, so .02 s plus .1 s gives 120 ms like 20 ms plus 100 ms.
+      if (timelineOffset) output = fromMs(timelineOffset + toMs(output));
       if (params.modifier) output = params.modifier(/** @type {Number} */(output));
       if (unitMatch) output = `${output}${unitMatch[2]}`;
       return output;
@@ -11188,28 +11552,30 @@
   // Motion path animation
 
   /**
-   * @param {SVGGeometryElement} $path
    * @param {Number} totalLength
    * @param {Number} progress
    * @param {Number} lookup
    * @param {Boolean} shouldClamp
-   * @return {DOMPoint}
+   * @return {Number}
    */
-  const getPathPoint = ($path, totalLength, progress, lookup, shouldClamp) => {
+  const getLengthOnPath = (totalLength, progress, lookup, shouldClamp) => {
     const point = progress + lookup;
-    const pointOnPath = shouldClamp
+    return shouldClamp
       ? Math.max(0, Math.min(point, totalLength)) // Clamp between 0 and totalLength
       : (point % totalLength + totalLength) % totalLength; // Wrap around
-    return $path.getPointAtLength(pointOnPath);
   };
 
   /**
    * @param {SVGGeometryElement} $path
    * @param {String} pathProperty
-   * @param {Number} [offset=0]
+   * @param {Number} offset
+   * @param {{
+   *   length: Number,
+   *   point: DOMPoint,
+   * }} xLookup
    * @return {FunctionValue}
    */
-  const getPathProgess = ($path, pathProperty, offset = 0) => {
+  const getPathProgress = ($path, pathProperty, offset, xLookup) => {
     return $el => {
       const totalLength = +($path.getTotalLength());
       const inSvg = $el[isSvgSymbol];
@@ -11224,11 +11590,17 @@
           const offsetLength = offset * totalLength;
           const newProgress = progress + offsetLength;
           if (pathProperty === 'a') {
-            const p0 = getPathPoint($path, totalLength, newProgress, -1, shouldClamp);
-            const p1 = getPathPoint($path, totalLength, newProgress, 1, shouldClamp);
+            const p0 = $path.getPointAtLength(getLengthOnPath(totalLength, newProgress, -1, shouldClamp));
+            const p1 = $path.getPointAtLength(getLengthOnPath(totalLength, newProgress, 1, shouldClamp));
             return atan2(p1.y - p0.y, p1.x - p0.x) * 180 / PI;
           } else {
-            const p = getPathPoint($path, totalLength, newProgress, 0, shouldClamp);
+            const length = getLengthOnPath(totalLength, newProgress, 0, shouldClamp);
+            // Read the point of x on each call so a path that changes is followed, y shares it at the same length.
+            if (pathProperty === 'x') {
+              xLookup.length = length;
+              xLookup.point = $path.getPointAtLength(length);
+            }
+            const p = length === xLookup.length ? xLookup.point : $path.getPointAtLength(length);
             return pathProperty === 'x' ?
               inSvg || !ctm ? p.x : p.x * ctm.a + p.y * ctm.c + ctm.e :
               inSvg || !ctm ? p.y : p.x * ctm.b + p.y * ctm.d + ctm.f
@@ -11245,10 +11617,11 @@
   const createMotionPath = (path, offset = 0) => {
     const $path = getPath(path);
     if (!$path) return;
+    const xLookup = { length: NaN, point: /** @type {DOMPoint} */(null) };
     return {
-      translateX: getPathProgess($path, 'x', offset),
-      translateY: getPathProgess($path, 'y', offset),
-      rotate: getPathProgess($path, 'a', offset),
+      translateX: getPathProgress($path, 'x', offset, xLookup),
+      translateY: getPathProgress($path, 'y', offset, xLookup),
+      rotate: getPathProgress($path, 'a', offset, xLookup),
     }
   };
 
@@ -11806,6 +12179,8 @@
         y = top;
       }
       if (canSplitLines) {
+        // A <br> without a layout box does not break its line, so the spaces next to it stay
+        $el.querySelectorAll('br').forEach($br => $br.getClientRects().length || $br.remove());
         const linesFragment = doc.createDocumentFragment();
         const parents = new Set();
         const clones = [];
@@ -11889,7 +12264,7 @@
    * @property {Number} from
    * @property {Number} to
    * @property {Number} duration
-   * @property {Number} delay
+   * @property {Number} [delay]
    * @property {String} ease
    * @property {(v: Number) => String} modifier
    */
@@ -11950,8 +12325,8 @@
     const seed = params.seed || 0;
     const override = params.override !== undefined ? params.override : true;
     const revealRate = params.revealRate || 60;
-    const interval = 1000 * globals.timeScale / revealRate;
-    const settleDuration = params.settleDuration || 300 * globals.timeScale;
+    const interval = 1000 / revealRate;
+    const settleDuration = toMs(params.settleDuration) || 300;
     const settleRate = params.settleRate || 30;
     const durationParam = params.duration;
     const revealDelayParam = params.revealDelay;
@@ -11962,9 +12337,9 @@
       const rawChars = typeof charsParam === 'function' ? charsParam(target, index, targets) : (charsParam || 'a-zA-Z0-9!%#_');
       const characters = expandCharRanges(charSets[rawChars] || rawChars);
       const totalChars = characters.length - 1;
-      const duration = typeof durationParam === 'function' ? durationParam(target, index, targets) : durationParam;
-      const revealDelay = typeof revealDelayParam === 'function' ? revealDelayParam(target, index, targets) : (revealDelayParam || 0);
-      const delay = typeof delayParam === 'function' ? delayParam(target, index, targets) : (delayParam || 0);
+      const duration = toMs(typeof durationParam === 'function' ? durationParam(target, index, targets) : durationParam);
+      const revealDelay = toMs(typeof revealDelayParam === 'function' ? revealDelayParam(target, index, targets) : (revealDelayParam || 0));
+      const delay = typeof delayParam === 'function' ? delayParam(target, index, targets) : delayParam;
       const rng = seed ? createSeededRandom(seed) : createSeededRandom();
       if (!originalTexts.has(target)) originalTexts.set(target, target.textContent);
       const startingText = prevTween ? prevTween._value : target.textContent;
@@ -11985,7 +12360,7 @@
       const animLength = override === '' ? endLength : Math.max(startLength, endLength);
       // Compute total duration from interval spacing and settle time, or use the explicit duration
       const animDuration = duration > 0 ? duration : (animLength - 1) * interval + settleDuration;
-      const computedDuration = round$1((animDuration + revealDelay) / globals.timeScale, 0) * globals.timeScale;
+      const computedDuration = round$1(animDuration + revealDelay, 0);
       const revealDelayRatio = revealDelay > 0 ? round$1(revealDelay / computedDuration, 12) : 0;
       // Auto-resolve reveal direction: shrinking text reveals from right, growing from left
       const resolvedFrom = fromParam === undefined || fromParam === 'auto' ? (endLength < startLength ? 'right' : 'left') : fromParam;
@@ -12017,7 +12392,7 @@
       const settleSpacing = round$1((1 - settleRatio) / animLength, 12);
       const cursorZone = cursorLen * settleSpacing;
       // stepRatio controls how often scramble characters refresh (based on settleRate)
-      const stepRatio = round$1(1000 * globals.timeScale / (settleRate * computedDuration), 12);
+      const stepRatio = round$1(1000 / (settleRate * computedDuration), 12);
       // Pre-compute per-character start and settle times
       const charStarts = new Float32Array(animLength);
       const charEnds = new Float32Array(animLength);
@@ -12080,7 +12455,7 @@
       return {
         from: 0,
         to: 1,
-        duration: computedDuration,
+        duration: fromMs(computedDuration),
         delay: delay,
         ease: 'linear',
         modifier: (v) => {
@@ -12199,6 +12574,7 @@
   exports.radToDeg = radToDeg;
   exports.random = random;
   exports.randomPick = randomPick;
+  exports.refreshTweens = refreshTweens;
   exports.remove = remove;
   exports.removeChild = removeChild;
   exports.round = round;
@@ -12213,6 +12589,7 @@
   exports.spring = spring;
   exports.stagger = stagger;
   exports.steps = steps;
+  exports.stretchAnimation = stretchAnimation;
   exports.svg = index$1;
   exports.sync = sync;
   exports.text = index;

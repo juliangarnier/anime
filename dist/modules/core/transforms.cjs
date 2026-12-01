@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -55,32 +55,15 @@ const parseInlineTransforms = (target, propName, inlineValueStore) => {
       }
       const valueEnd = pos - 1;
       // Decompose multi-arg functions into individual axis properties
-      if (name === 'translate' || name === 'translate3d') {
-        if (c1 === -1) {
-          cachedTransforms.translateX = inlineTransforms.substring(valueStart, valueEnd).trim();
-        } else {
-          cachedTransforms.translateX = inlineTransforms.substring(valueStart, c1).trim();
-          if (c2 === -1) {
-            cachedTransforms.translateY = inlineTransforms.substring(c1 + 1, valueEnd).trim();
-          } else {
-            cachedTransforms.translateY = inlineTransforms.substring(c1 + 1, c2).trim();
-            cachedTransforms.translateZ = inlineTransforms.substring(c2 + 1, valueEnd).trim();
-          }
-        }
-      } else if (name === 'scale' || name === 'scale3d') {
-        if (c1 === -1) {
-          cachedTransforms.scale = inlineTransforms.substring(valueStart, valueEnd).trim();
-        } else {
-          cachedTransforms.scaleX = inlineTransforms.substring(valueStart, c1).trim();
-          if (c2 === -1) {
-            cachedTransforms.scaleY = inlineTransforms.substring(c1 + 1, valueEnd).trim();
-          } else {
-            cachedTransforms.scaleY = inlineTransforms.substring(c1 + 1, c2).trim();
-            cachedTransforms.scaleZ = inlineTransforms.substring(c2 + 1, valueEnd).trim();
-          }
-        }
-      } else {
+      const axes = name === 'translate' || name === 'translate3d' ? 'translate' : name === 'scale' || name === 'scale3d' ? 'scale' : null;
+      if (!axes) {
         cachedTransforms[name] = inlineTransforms.substring(valueStart, valueEnd);
+      } else if (c1 === -1) {
+        cachedTransforms[axes === 'scale' ? axes : 'translateX'] = inlineTransforms.substring(valueStart, valueEnd).trim();
+      } else {
+        cachedTransforms[axes + 'X'] = inlineTransforms.substring(valueStart, c1).trim();
+        cachedTransforms[axes + 'Y'] = inlineTransforms.substring(c1 + 1, c2 === -1 ? valueEnd : c2).trim();
+        if (c2 !== -1) cachedTransforms[axes + 'Z'] = inlineTransforms.substring(c2 + 1, valueEnd).trim();
       }
     }
     // Resolve the requested property from the cache

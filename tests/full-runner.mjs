@@ -1,14 +1,12 @@
 import { spawn } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { options } from './benchmark-browser-pipeline.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const args = process.argv.slice(2);
-// Reject invalid benchmark options before starting the longer test suites.
-options(args);
-if (args.includes('--help')) {
-  console.log('Usage: npm test -- [benchmark options]\nRuns build, source/types, Node, browser, and performance checks. See tests/README.md.');
+// Every check that must pass before a release. The performance comparison depends on the speed of
+// the machine, so it is not one of them: npm run test:perf runs it.
+if (process.argv.includes('--help')) {
+  console.log('Usage: npm test\nRuns build, source/types, Node, and browser checks. npm run test:perf runs the performance comparison. See tests/README.md.');
   process.exit(0);
 }
 
@@ -28,11 +26,12 @@ async function run(name, command, args, env = {}) {
 const node = process.execPath;
 const tsc = 'node_modules/typescript/bin/tsc';
 const built = await run('Build modules and bundles', node, ['node_modules/rollup/dist/bin/rollup', '-c'], { build: 'true' });
-const typed = await run('Generate declarations', node, [tsc, '-p', 'tsconfig.types.json']);
+const typed = await run('Generate declarations', node, ['scripts/declarations.mjs']);
 await run('Source types', node, [tsc, '-p', '.']);
 await run('Test and playground types', node, [tsc, '-p', 'tests']);
 await run('Example types', node, [tsc, '-p', 'examples']);
 await run('Benchmark tooling', node, ['--test', 'tests/benchmark.test.mjs', 'tests/fixed-setup-runs.test.mjs']);
+await run('Dev script', node, ['--test', 'tests/node/dev.test.mjs']);
 await run('Source pipeline and scheduling', node, ['--test', 'tests/node/pipeline.test.mjs', 'tests/node/contracts.test.mjs', 'tests/node/engine-scheduler.test.mjs'], { ANIME_TEST_SRC: resolve(root, 'src') });
 if (built && typed) {
   await run('Built pipeline and scheduling', node, ['--test', 'tests/node/pipeline.test.mjs', 'tests/node/contracts.test.mjs', 'tests/node/engine-scheduler.test.mjs'], { ANIME_TEST_SRC: resolve(root, 'dist/modules') });
@@ -43,9 +42,6 @@ if (built && typed) {
   await run('Node behavior and V8 optimization', node, ['--allow-natives-syntax', 'node_modules/mocha/bin/mocha.js',
     '-u', 'tdd', '--timeout', '20000', './tests/suites/node.test.js']);
   await run('Full browser suite', node, ['tests/headless-runner.mjs']);
-  // The stage runs after the build, so it compares the built modules with the built baseline unless told otherwise.
-  const candidate = args.some(arg => arg === '--candidate' || arg.startsWith('--candidate=')) ? [] : ['--candidate', 'dist/modules'];
-  await run('Browser performance comparison', node, ['tests/benchmark-browser-pipeline.mjs', ...args, ...candidate]);
 } else {
   console.error('Built-code checks blocked: build or declaration generation failed. Stale output will not be tested.');
 }

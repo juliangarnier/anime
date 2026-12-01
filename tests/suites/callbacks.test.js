@@ -21,6 +21,11 @@ function setupAnimationCallBack(callbackName, callbackFunc) {
   return parameters;
 }
 
+function logCallbacks(calls) {
+  return Object.fromEntries(['onBegin', 'onBeforeUpdate', 'onRender', 'onUpdate', 'onLoop', 'onComplete']
+    .map(name => [name, () => calls.push(name)]));
+}
+
 suite('Callbacks', () => {
   test('onBegin on animation', () => {
     let callbackCheck = 0;
@@ -187,8 +192,9 @@ suite('Callbacks', () => {
         expect(endTime - startTime).to.be.below(100);
         expect(tlBeginCheck).to.equal(1);
         expect(tlCompleteCheck).to.equal(1);
-        expect(tlAnim1BeginCheck).to.equal(1);
-        expect(tlAnim1CompleteCheck).to.equal(1);
+        // The child begins and completes once per loop.
+        expect(tlAnim1BeginCheck).to.equal(2);
+        expect(tlAnim1CompleteCheck).to.equal(2);
         resolve();
       },
     })
@@ -521,36 +527,35 @@ suite('Callbacks', () => {
     expect(child1OnBeginCheck).to.equal(1);
     expect(child1OnCompleteCheck).to.equal(1);
     expect(child2OnBeginCheck).to.equal(1);
-    console.warn('Edge case where the onComplete won\'t fire before an alternate loop');
-    expect(child2OnCompleteCheck).to.equal(0);
+    expect(child2OnCompleteCheck).to.equal(1);
     tl.seek(210); // Loop once and alternate to reversed playback, so no callback triggers should happen
     expect(tlOnBeginCheck).to.equal(1);
     expect(tlOnCompleteCheck).to.equal(0);
     expect(child1OnBeginCheck).to.equal(1);
     expect(child1OnCompleteCheck).to.equal(1);
     expect(child2OnBeginCheck).to.equal(1);
-    expect(child2OnCompleteCheck).to.equal(0);
+    expect(child2OnCompleteCheck).to.equal(1);
     tl.seek(400); // Loop twice and alternate back to forward playback
     expect(tlOnBeginCheck).to.equal(1);
     expect(tlOnCompleteCheck).to.equal(0);
     expect(child1OnBeginCheck).to.equal(1);
     expect(child1OnCompleteCheck).to.equal(1);
     expect(child2OnBeginCheck).to.equal(1);
-    expect(child2OnCompleteCheck).to.equal(0);
+    expect(child2OnCompleteCheck).to.equal(1);
     tl.seek(410);
     expect(tlOnBeginCheck).to.equal(1);
     expect(tlOnCompleteCheck).to.equal(0);
     expect(child1OnBeginCheck).to.equal(2);
     expect(child1OnCompleteCheck).to.equal(1);
     expect(child2OnBeginCheck).to.equal(1);
-    expect(child2OnCompleteCheck).to.equal(0);
+    expect(child2OnCompleteCheck).to.equal(1);
     tl.seek(600);
     expect(tlOnBeginCheck).to.equal(1);
     expect(tlOnCompleteCheck).to.equal(1);
     expect(child1OnBeginCheck).to.equal(2);
     expect(child1OnCompleteCheck).to.equal(2);
     expect(child2OnBeginCheck).to.equal(2);
-    expect(child2OnCompleteCheck).to.equal(1);
+    expect(child2OnCompleteCheck).to.equal(2);
   });
 
   test('onComplete on reversed timeline should complete and ignore children', () => {
@@ -1185,6 +1190,50 @@ suite('Callbacks', () => {
     });
   });
 
+  for (const kind of ['timer', 'animation', 'timeline']) {
+    test(`Runs no onPause on an assignment of a time property of a playing ${kind}`, () => {
+      const calls = [];
+      const params = { duration: 1000, loop: 1, autoplay: false, onPause: () => calls.push('onPause'), ...logCallbacks(calls) };
+      const tickable = kind === 'timer' ? createTimer(params) : kind === 'animation' ? animate({ x: 0 }, { x: 100, ease: 'linear', ...params }) :
+        createTimeline(params).add({ x: 0 }, { x: 100, duration: 1000, ease: 'linear' });
+      tickable.play();
+      try {
+        for (const [property, value, time] of [['currentTime', 500, 500], ['progress', .75, 1500], ['iterationCurrentTime', 250, 1250], ['iterationProgress', .5, 1500], ['currentIteration', 0, 0]]) {
+          tickable[property] = value;
+          expect([tickable.paused, tickable.currentTime]).to.deep.equal([false, time]);
+        }
+        expect(calls).to.not.include('onPause');
+        tickable.pause();
+        expect(calls.pop()).to.equal('onPause');
+      } finally {
+        tickable.cancel();
+      }
+    });
+  }
+
+  for (const kind of ['timer', 'animation', 'timeline']) {
+    test(`Runs no onPause when a playing ${kind} with loop true changes direction`, () => {
+      const calls = [];
+      const params = { duration: 1000, loop: true, autoplay: false, onPause: () => calls.push('onPause'), ...logCallbacks(calls) };
+      const tickable = kind === 'timer' ? createTimer(params) : kind === 'animation' ? animate({ x: 0 }, { x: 100, ease: 'linear', ...params }) :
+        createTimeline(params).add({ x: 0 }, { x: 100, duration: 1000, ease: 'linear' });
+      tickable.seek(250, true).play();
+      try {
+        tickable.reverse();
+        expect([tickable.paused, tickable.reversed, tickable.iterationProgress]).to.deep.equal([false, true, .25]);
+        tickable.play();
+        expect([tickable.paused, tickable.reversed, tickable.iterationProgress]).to.deep.equal([false, false, .25]);
+        tickable.alternate();
+        expect([tickable.paused, tickable.reversed, tickable.iterationProgress]).to.deep.equal([false, true, .25]);
+        expect(calls).to.not.include('onPause');
+        tickable.pause();
+        expect(calls.pop()).to.equal('onPause');
+      } finally {
+        tickable.cancel();
+      }
+    });
+  }
+
   test('then() on animation', resolve => {
     animate('#target-id', {
       y: 100,
@@ -1396,6 +1445,33 @@ suite('Callbacks', () => {
     timeline.cancel();
   });
 
+  test('Calls a call again on a forward pass after a muted backward render', () => {
+    const calls = [];
+    const timeline = createTimeline({ autoplay: false })
+    .call(() => calls.push(500), 500)
+    .add({ x: 0 }, { x: 1, duration: 1000 }, 0);
+    timeline.seek(1000);
+    timeline.seek(0, true);
+    timeline.seek(600);
+    expect(calls).to.deep.equal([500, 500]);
+    timeline.seek(1000);
+    timeline.revert();
+    timeline.seek(600);
+    expect(calls).to.deep.equal([500, 500, 500]);
+    timeline.cancel();
+  });
+
+  test('Calls every call of a loop on a seek to the end of that loop', () => {
+    const calls = [];
+    const timeline = createTimeline({ autoplay: false, loop: 1 })
+    .call(() => calls.push(0), 0)
+    .call(() => calls.push(100), 100)
+    .call(() => calls.push(200), 200);
+    timeline.seek(200);
+    expect(calls).to.deep.equal([0, 100, 200, 0]);
+    timeline.cancel();
+  });
+
   for (const kind of ['timer', 'animation', 'timeline']) {
     for (const reversed of [false, true]) {
       test(`Mutes ${kind} callbacks across alternating seeks starting ${reversed ? 'reversed' : 'forward'}`, async () => {
@@ -1435,5 +1511,423 @@ suite('Callbacks', () => {
       });
     }
   }
+
+  test('Calls onBegin once on a child with a negative delay later in its timeline', () => {
+    let begins = 0;
+    const timeline = createTimeline({ autoplay: false })
+    .add({ y: 0 }, { y: 1, duration: 1000 }, 0)
+    .add({ x: 0 }, { x: 1, duration: 100, delay: -50, onBegin: () => begins++ }, 500);
+    for (let time = 10; time <= 1000; time += 10) timeline.seek(time);
+    expect(begins).to.equal(1);
+    timeline.cancel();
+  });
+
+  test('Runs no call on the seek after a muted seek past it', () => {
+    const calls = [];
+    const timeline = createTimeline({ autoplay: false })
+    .call(() => calls.push(500), 500)
+    .add({ x: 0 }, { x: 1, duration: 1000 }, 0);
+    timeline.seek(600, true);
+    timeline.seek(900);
+    expect(calls).to.deep.equal([]);
+    timeline.cancel();
+  });
+
+  test('Runs a call of a looped 0 ms timeline once per loop', () => {
+    let calls = 0;
+    const timeline = createTimeline({ autoplay: false, loop: 1 })
+    .call(() => calls++, 0);
+    timeline.seek(timeline.duration);
+    expect(calls).to.equal(2);
+    timeline.cancel();
+  });
+
+  test('Runs the update callbacks of a child on a seek back across it', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const callbacks = Object.fromEntries(['onBegin', 'onBeforeUpdate', 'onRender', 'onUpdate', 'onLoop', 'onComplete']
+      .map(name => [name, () => calls.push(`${name} ${target.x}`)]));
+    const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+    .add({ duration: 1000 })
+    .add(target, { x: 100, duration: 400, ...callbacks })
+    .add({ duration: 1000 });
+    timeline.seek(2400);
+    calls.length = 0;
+    timeline.seek(1);
+    expect(calls).to.deep.equal(['onBeforeUpdate 100', 'onRender 0', 'onUpdate 0']);
+    timeline.cancel();
+  });
+
+  test('Runs the update callbacks of a child on a seek back to 0', () => {
+    // The first time is inside the child, the second one is after it.
+    for (const [time, value] of [[1200, 50], [2400, 100]]) {
+      const calls = [];
+      const target = { x: 0 };
+      const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+      .add({ duration: 1000 })
+      .add(target, { x: 100, duration: 400, ...logCallbacks(calls) })
+      .add({ duration: 1000 });
+      timeline.seek(time);
+      expect(target.x).to.equal(value);
+      calls.length = 0;
+      timeline.seek(0).seek(0);
+      expect(target.x).to.equal(0);
+      expect(calls).to.deep.equal(['onBeforeUpdate', 'onRender', 'onUpdate']);
+      timeline.cancel();
+    }
+  });
+
+  test('Runs the update callbacks of a timeline on a seek back to 0', () => {
+    const calls = [];
+    const timeline = createTimeline({ autoplay: false, ...logCallbacks(calls) })
+    .add({ x: 0 }, { x: 100, duration: 400 }, 1000);
+    timeline.seek(1200);
+    calls.length = 0;
+    timeline.seek(0).seek(0);
+    expect(calls).to.deep.equal(['onBeforeUpdate', 'onUpdate', 'onRender']);
+    timeline.cancel();
+  });
+
+  test('Runs the update callbacks of an animation on a seek back to 0', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const animation = animate(target, { x: 100, duration: 400, ease: 'linear', autoplay: false, ...logCallbacks(calls) });
+    // The times are inside the animation, on its end and after it.
+    for (const time of [200, 400, 800]) {
+      animation.seek(time);
+      calls.length = 0;
+      animation.seek(0).seek(0);
+      expect(target.x).to.equal(0);
+      expect(calls).to.deep.equal(['onBeforeUpdate', 'onRender', 'onUpdate']);
+    }
+    animation.cancel();
+  });
+
+  test('Runs onRender of an animation with keyframes on a seek back to 0', () => {
+    const values = [];
+    const target = { x: 0 };
+    const animation = animate(target, { x: [{ to: 50 }, { to: 100 }], duration: 400, ease: 'linear', autoplay: false, onRender: () => values.push(target.x) });
+    animation.seek(300);
+    values.length = 0;
+    animation.seek(0).seek(0);
+    expect(values).to.deep.equal([0]);
+    animation.cancel();
+  });
+
+  test('Measures the deltaTime of a seek back to 0 from the previous time', () => {
+    const deltaTimes = [];
+    const timer = createTimer({ duration: 400, autoplay: false, onUpdate: self => deltaTimes.push(self.deltaTime) });
+    timer.seek(300).seek(100).seek(0);
+    expect(deltaTimes).to.deep.equal([300, -200, -100]);
+    timer.cancel();
+  });
+
+  test('Reads the deltaTime of a new timer after a reset', () => {
+    const timer = createTimer({ duration: 1000, delay: 100, autoplay: false });
+    const newDeltaTime = timer.deltaTime;
+    timer.seek(232).seek(248);
+    expect(timer.deltaTime).to.equal(16);
+    timer.reset();
+    expect(timer.deltaTime).to.equal(newDeltaTime);
+    timer.cancel();
+  });
+
+  test('Reads the deltaTime of a new timeline and of new children after a reset', () => {
+    const timeline = createTimeline({ autoplay: false })
+    .add({ x: 0 }, { x: 100, duration: 500 })
+    .add({ y: 0 }, { y: 100, duration: 500 });
+    const tickables = [timeline, timeline._head, timeline._tail];
+    const newDeltaTimes = tickables.map(tickable => tickable.deltaTime);
+    timeline.seek(652);
+    expect(tickables.map(tickable => tickable.deltaTime)).to.deep.equal([652, 500, 152]);
+    timeline.reset();
+    expect(tickables.map(tickable => tickable.deltaTime)).to.deep.equal(newDeltaTimes);
+    timeline.cancel();
+  });
+
+  test('Runs the update callbacks of a set on a seek back before it', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false })
+    .add({ duration: 1000 })
+    .set(target, { x: 100, ...logCallbacks(calls) }, 500);
+    timeline.seek(600);
+    expect(target.x).to.equal(100);
+    calls.length = 0;
+    timeline.seek(400);
+    expect(target.x).to.equal(0);
+    expect(calls).to.deep.equal(['onBeforeUpdate', 'onRender', 'onUpdate', 'onComplete']);
+    timeline.cancel();
+  });
+
+  test('Calls onUpdate of a child with its start value on the way back of an alternate timeline', () => {
+    const values = [];
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false, loop: 1, alternate: true, defaults: { ease: 'linear' } })
+    .add({ duration: 100 })
+    .add(target, { x: 100, duration: 100, onUpdate: () => values.push(target.x) })
+    .add({ duration: 100 });
+    for (const time of [150, 350, 450, 550, 600]) timeline.seek(time);
+    expect(values).to.deep.equal([50, 100, 50, 0]);
+    timeline.cancel();
+  });
+
+  test('Calls onUpdate of a child with its start value when its timeline loops', () => {
+    const values = [];
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false, loop: 1, defaults: { ease: 'linear' } })
+    .add({ duration: 100 })
+    .add(target, { x: 100, duration: 100, onUpdate: () => values.push(target.x) })
+    .add({ duration: 100 });
+    for (const time of [150, 250, 310, 350]) timeline.seek(time);
+    expect(values).to.deep.equal([50, 100, 0]);
+    timeline.cancel();
+  });
+
+  test('Runs no update callback on a seek that stays at or before the start', () => {
+    const calls = [];
+    const animation = animate({ x: 0 }, { x: 100, duration: 400, delay: 100, autoplay: false, ...logCallbacks(calls) });
+    for (const time of [0, -50, 0, -100, 0]) animation.seek(time);
+    // The child starts at 1100, after its delay.
+    const timeline = createTimeline({ autoplay: false })
+    .add({ x: 0 }, { x: 100, duration: 400, delay: 100, ...logCallbacks(calls) }, 1000)
+    .add({ duration: 2000 }, 0);
+    for (const time of [500, 1050, 1100, 1000, 1100, 0]) timeline.seek(time);
+    expect(calls).to.deep.equal([]);
+    animation.cancel();
+    timeline.cancel();
+  });
+
+  test('Runs no update callback of a child with a negative delay before its start', () => {
+    const calls = [];
+    // The child starts at 950, the timeline did not render it yet.
+    const timeline = createTimeline({ autoplay: false })
+    .add({ duration: 1000 })
+    .add({ x: 0 }, { x: 100, duration: 400, delay: -50, ...logCallbacks(calls) }, 1000);
+    for (const time of [500, 0, 900]) timeline.seek(time);
+    expect(calls).to.deep.equal([]);
+    timeline.cancel();
+  });
+
+  test('Runs no callback on a muted seek, a reset, an init or a revert back to 0', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false, ...logCallbacks(calls) })
+    .add(target, { x: 100, duration: 400, ease: 'linear', ...logCallbacks(calls) }, 1000);
+    for (const moveBack of [() => timeline.seek(0, true), () => timeline.reset(), () => timeline.init(), () => timeline.revert()]) {
+      timeline.seek(1200);
+      expect(target.x).to.equal(50);
+      calls.length = 0;
+      moveBack();
+      expect(target.x).to.equal(0);
+      expect(calls).to.deep.equal([]);
+    }
+  });
+
+  test('Runs no update callback on a timeline without children', () => {
+    const calls = [];
+    const timeline = createTimeline(logCallbacks(calls));
+    timeline.seek(100).seek(0);
+    expect(calls).to.deep.equal([]);
+    timeline.cancel();
+  });
+
+  test('Runs no onBegin and no onComplete of a set before the playhead after a loop next to a synced timeline', () => {
+    const calls = [];
+    const target = { y: 0 };
+    const synced = createTimeline({ autoplay: false }).add({ z: 0 }, { z: 1, duration: 400 });
+    const timeline = createTimeline({ autoplay: false, loop: 1 })
+    .sync(synced, 0)
+    .set(target, { y: 40, onBegin: () => calls.push('onBegin'), onComplete: () => calls.push('onComplete') }, 100)
+    .set(target, { y: 7 }, 600)
+    .add({ duration: 800 }, 0);
+    timeline.seek(750);
+    calls.length = 0;
+    // The second iteration starts at 800, so the playhead stops 50 ms before the set.
+    timeline.seek(850);
+    expect(target.y).to.equal(0);
+    expect(calls).to.deep.equal([]);
+    timeline.cancel();
+    synced.cancel();
+  });
+
+  test('Calls onComplete of a set one time on a seek back across a loop next to a synced timeline', () => {
+    let completions = 0;
+    const target = { y: 0 };
+    const synced = createTimeline({ autoplay: false }).add({ z: 0 }, { z: 1, duration: 400 });
+    const timeline = createTimeline({ autoplay: false, loop: 1 })
+    .set(target, { y: 40 }, 0)
+    .set(target, { y: 7, onBeforeUpdate: () => {}, onComplete: () => completions++ }, 250)
+    .add({ duration: 800 }, 0)
+    .sync(synced, 400);
+    timeline.seek(1600);
+    completions = 0;
+    // The playhead goes back over the set in the second iteration and stops after it in the first one.
+    timeline.seek(500);
+    expect(target.y).to.equal(7);
+    expect(completions).to.equal(1);
+    timeline.cancel();
+    synced.cancel();
+  });
+
+  test('Runs no callback of a synced child on a muted seek, a reset, an init or a revert of its timeline', () => {
+    const calls = [];
+    const target = { x: 0, y: 0 };
+    const syncedTimeline = createTimeline({ autoplay: false, ...logCallbacks(calls) })
+    .add(target, { x: 100, duration: 400, ease: 'linear', ...logCallbacks(calls) });
+    const syncedAnimation = animate(target, { y: 100, duration: 400, ease: 'linear', autoplay: false, ...logCallbacks(calls) });
+    const syncedTimer = createTimer({ duration: 400, autoplay: false, ...logCallbacks(calls) });
+    // The sync moves the animation back to its start.
+    syncedAnimation.seek(200, true);
+    const timeline = createTimeline({ autoplay: false }).sync([syncedTimeline, syncedAnimation, syncedTimer], 100);
+    expect(target.y).to.equal(0);
+    for (const moveBack of [() => timeline.seek(0, true), () => timeline.reset(), () => timeline.init()]) {
+      timeline.seek(300, true);
+      expect([target.x, target.y, syncedTimer.currentTime]).to.deep.equal([50, 50, 200]);
+      moveBack();
+      expect([target.x, target.y, syncedTimer.currentTime]).to.deep.equal([0, 0, 0]);
+    }
+    timeline.seek(300, true);
+    // The revert moves the animation to its time before the sync.
+    timeline.revert();
+    expect([target.x, target.y, syncedTimer.currentTime]).to.deep.equal([0, 50, 0]);
+    expect(calls).to.deep.equal([]);
+  });
+
+  test('Runs the callbacks of a synced animation on a seek of its timeline in both directions', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const synced = animate(target, { x: 100, duration: 400, ease: 'linear', autoplay: false, ...logCallbacks(calls) });
+    const timeline = createTimeline({ autoplay: false }).sync(synced, 100);
+    timeline.seek(300);
+    expect(calls.splice(0)).to.deep.equal(['onBegin', 'onBeforeUpdate', 'onRender', 'onUpdate']);
+    timeline.seek(200);
+    expect(calls.splice(0)).to.deep.equal(['onBeforeUpdate', 'onRender', 'onUpdate']);
+    timeline.seek(0);
+    expect(target.x).to.equal(0);
+    expect(calls.splice(0)).to.deep.equal(['onBeforeUpdate', 'onRender', 'onUpdate']);
+    timeline.seek(600);
+    expect(calls.splice(0)).to.deep.equal(['onBegin', 'onBeforeUpdate', 'onRender', 'onUpdate', 'onComplete']);
+    timeline.cancel();
+    synced.cancel();
+  });
+
+  test('Keeps the began and completed state of a synced animation after a muted seek of its timeline', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const synced = animate(target, { x: 100, duration: 400, ease: 'linear', autoplay: false, ...logCallbacks(calls) });
+    const timeline = createTimeline({ autoplay: false }).add({ duration: 1000 }).sync(synced, 100);
+    // The muted seeks begin the animation, complete it and move it back to its start.
+    timeline.seek(300, true).seek(350);
+    timeline.seek(600, true).seek(700);
+    timeline.seek(0, true).seek(300);
+    expect(calls).to.deep.equal(['onBeforeUpdate', 'onRender', 'onUpdate', 'onBegin', 'onBeforeUpdate', 'onRender', 'onUpdate']);
+    expect(target.x).to.equal(50);
+    timeline.cancel();
+    synced.cancel();
+  });
+
+  test('Runs no callback of an animation synced two times on a muted seek of its timeline', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const synced = animate(target, { x: 100, duration: 400, ease: 'linear', autoplay: false, ...logCallbacks(calls) });
+    // The second sync takes the currentTime from the first one, so both children leave the simple tween walk.
+    const timeline = createTimeline({ autoplay: false }).sync(synced, 0).sync(synced, 600);
+    timeline.seek(300, true).seek(800, true);
+    expect(target.x).to.equal(50);
+    expect(calls).to.deep.equal([]);
+    timeline.seek(900);
+    expect(target.x).to.equal(75);
+    expect(calls).to.deep.equal(['onBeforeUpdate', 'onRender', 'onUpdate']);
+    timeline.cancel();
+    synced.cancel();
+  });
+
+  test('Seeks a timer only from the tween of its currentTime on a muted seek of a timeline that animates it', () => {
+    const calls = [];
+    const timer = createTimer({ duration: 400, autoplay: false, ...logCallbacks(calls) });
+    const timeline = createTimeline({ autoplay: false })
+    .add(timer, { currentTime: [0, 400], speed: [1, 2], duration: 400, ease: 'linear' }, 100);
+    timeline.seek(300, true);
+    expect([timer.currentTime, timer.speed]).to.deep.equal([200, 1.5]);
+    expect(calls).to.deep.equal([]);
+    timeline.seek(400);
+    expect([timer.currentTime, timer.speed]).to.deep.equal([300, 1.75]);
+    expect(calls).to.deep.equal(['onBeforeUpdate', 'onUpdate']);
+    timeline.cancel();
+    timer.cancel();
+  });
+
+  test('Runs no callback of an array of targets when a muted timeline animates their currentTime', () => {
+    const calls = [];
+    const target = { x: 0 };
+    const timerA = createTimer({ duration: 1000, autoplay: false, ...logCallbacks(calls) });
+    const timerB = createTimer({ duration: 1000, autoplay: false, ...logCallbacks(calls) });
+    const timerC = createTimer({ duration: 1000, autoplay: false, ...logCallbacks(calls) });
+    const animation = animate(target, { x: 100, duration: 1000, ease: 'linear', autoplay: false, ...logCallbacks(calls) });
+    const timeline = createTimeline({ autoplay: false })
+    .add([timerA, timerB, animation], { currentTime: [0, 1000], duration: 1000, ease: 'linear' })
+    .sync(timerC, 0);
+    const times = () => [timerA.currentTime, timerB.currentTime, timerC.currentTime, target.x];
+    timeline.seek(300, true);
+    expect(times()).to.deep.equal([300, 300, 300, 30]);
+    timeline.init();
+    expect(times()).to.deep.equal([0, 0, 0, 0]);
+    timeline.seek(300, true);
+    timeline.revert();
+    expect(times()).to.deep.equal([0, 0, 0, 0]);
+    expect(calls).to.deep.equal([]);
+    [timerA, timerB, timerC, animation].forEach(tickable => tickable.cancel());
+  });
+
+  test('Runs no callback of a timer on a muted seek of a timeline that animates its currentTime with the keyframes parameter', () => {
+    const calls = [];
+    const timer = createTimer({ duration: 1000, autoplay: false, ...logCallbacks(calls) });
+    const timeline = createTimeline({ autoplay: false })
+    .add([timer], { keyframes: [{ currentTime: 500 }, { currentTime: 1000 }], duration: 1000, ease: 'linear' });
+    timeline.seek(300, true);
+    expect(timer.currentTime).to.equal(300);
+    expect(calls).to.deep.equal([]);
+    timeline.cancel();
+    timer.cancel();
+  });
+
+  test('Runs no onPause of a playing synced timer when its timeline seeks it', () => {
+    const calls = [];
+    const timer = createTimer({ duration: 1000, autoplay: false, onPause: () => calls.push('onPause'), ...logCallbacks(calls) });
+    const timeline = createTimeline({ autoplay: false }).sync(timer, 0);
+    timer.play();
+    try {
+      timeline.seek(300, true);
+      expect([timer.paused, timer.currentTime]).to.deep.equal([false, 300]);
+      expect(calls).to.deep.equal([]);
+      timeline.seek(400);
+      expect([timer.paused, timer.currentTime]).to.deep.equal([false, 400]);
+      expect(calls.splice(0)).to.deep.equal(['onBeforeUpdate', 'onUpdate']);
+      timeline.revert();
+      expect([timer.paused, timer.currentTime]).to.deep.equal([false, 0]);
+      expect(calls).to.deep.equal([]);
+    } finally {
+      timeline.cancel();
+      timer.cancel();
+    }
+  });
+
+  test('Runs the callbacks of a synced animation on a seek that runs during a muted seek of another timeline', () => {
+    const calls = [];
+    const synced = animate({ x: 0 }, { x: 100, duration: 400, ease: 'linear', autoplay: false, ...logCallbacks(calls) });
+    const inner = createTimeline({ autoplay: false }).sync(synced, 0);
+    let seeksInner = false;
+    // The modifier runs during the muted seek of the outer timeline and seeks the inner one with its callbacks.
+    const outer = createTimeline({ autoplay: false })
+    .add({ x: 0 }, { x: 100, duration: 400, ease: 'linear', modifier: x => { if (seeksInner) inner.seek(x * 4); return x; } });
+    seeksInner = true;
+    outer.seek(50, true);
+    expect(synced.currentTime).to.equal(50);
+    expect(calls).to.deep.equal(['onBegin', 'onBeforeUpdate', 'onRender', 'onUpdate']);
+    outer.cancel();
+    inner.cancel();
+    synced.cancel();
+  });
 
 });

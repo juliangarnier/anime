@@ -1,12 +1,12 @@
 /**
  * Anime.js - timeline - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
-import { minValue, relativeValuesExecRgx } from '../core/consts.js';
-import { isUnd, isNum, clampInfinity, stringStartsWith, isNil } from '../core/helpers.js';
+import { relativeValuesExecRgx, minValue } from '../core/consts.js';
+import { isUnd, isNum, toMs, round, roundTime, getTotalDuration, stringStartsWith } from '../core/helpers.js';
 import { getRelativeValue } from '../core/values.js';
 
 /**
@@ -31,12 +31,13 @@ const updateTimelineDuration = (timeline, duration) => {
   if (isUnd(duration)) {
     duration = 0;
     for (let child = /** @type {Renderable} */(timeline._head); child; child = child._next) {
-      const end = child._offset + child._delay + child.duration;
+      const end = child._offset + child._delay + child._duration;
       if (end > duration) duration = end;
     }
   }
-  timeline.iterationDuration = duration;
-  timeline.duration = clampInfinity(((duration + timeline._loopDelay) * timeline.iterationCount) - timeline._loopDelay) || minValue;
+  // Keep a duration below the rounding precision, a timeline stretched to 0 keeps a duration to divide by.
+  timeline._iterationDuration = duration = roundTime(duration);
+  timeline._duration = getTotalDuration(duration, timeline._loopDelay, timeline.iterationCount);
   if (timeline.parent) updateTimelineDuration(timeline.parent);
 };
 
@@ -48,10 +49,9 @@ const updateTimelineDuration = (timeline, duration) => {
  */
 const getPrevChildOffset = (timeline, timePosition) => {
   if (stringStartsWith(timePosition, '<')) {
-    const goToPrevAnimationOffset = timePosition[1] === '<';
     const prevAnimation = /** @type {Tickable} */(timeline._tail);
-    const prevOffset = prevAnimation ? prevAnimation._offset + prevAnimation._delay : 0;
-    return goToPrevAnimationOffset ? prevOffset : prevOffset + prevAnimation.duration;
+    // Start at 0 without a previous child, so '<' reads no duration of a missing child.
+    return prevAnimation ? round(prevAnimation._offset + prevAnimation._delay + (timePosition[1] === '<' ? 0 : prevAnimation._duration), 7) : 0;
   }
 };
 
@@ -61,28 +61,20 @@ const getPrevChildOffset = (timeline, timePosition) => {
  * @return {Number}
  */
 const parseTimelinePosition = (timeline, timePosition) => {
-  let tlDuration = timeline.iterationDuration;
+  let tlDuration = timeline._iterationDuration;
   if (tlDuration === minValue) tlDuration = 0;
   if (isUnd(timePosition)) return tlDuration;
-  if (isNum(+timePosition)) return +timePosition;
+  if (isNum(+timePosition)) return toMs(+timePosition);
   const timePosStr = /** @type {String} */(timePosition);
-  const tlLabels = timeline ? timeline.labels : null;
-  const hasLabels = !isNil(tlLabels);
   const prevOffset = getPrevChildOffset(timeline, timePosStr);
-  const hasSibling = !isUnd(prevOffset);
   const matchedRelativeOperator = relativeValuesExecRgx.exec(timePosStr);
-  if (matchedRelativeOperator) {
-    const fullOperator = matchedRelativeOperator[0];
-    const split = timePosStr.split(fullOperator);
-    const labelOffset = hasLabels && split[0] ? tlLabels[split[0]] : tlDuration;
-    const parsedOffset = hasSibling ? prevOffset : hasLabels ? labelOffset : tlDuration;
-    const parsedNumericalOffset = +split[1];
-    return getRelativeValue(parsedOffset, parsedNumericalOffset, fullOperator[0]);
-  } else {
-    return hasSibling ? prevOffset :
-           hasLabels ? !isUnd(tlLabels[timePosStr]) ? tlLabels[timePosStr] :
-           tlDuration : tlDuration;
-  }
+  const split = matchedRelativeOperator ? timePosStr.split(matchedRelativeOperator[0]) : [timePosStr];
+  const label = split[0] ? timeline.labels[split[0]] : undefined;
+  const offset = !isUnd(prevOffset) ? prevOffset : isUnd(label) ? tlDuration : toMs(label);
+  if (!matchedRelativeOperator) return offset;
+  const operator = matchedRelativeOperator[0][0];
+  // Convert a time operand to ms, a multiplier has no unit.
+  return round(getRelativeValue(offset, operator === '*' ? +split[1] : toMs(+split[1]), operator), 7);
 };
 
 export { parseTimelinePosition, updateTimelineDuration };

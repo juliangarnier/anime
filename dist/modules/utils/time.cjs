@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -8,7 +8,6 @@
 'use strict';
 
 var consts = require('../core/consts.cjs');
-var globals = require('../core/globals.cjs');
 var helpers = require('../core/helpers.cjs');
 var timer = require('../timer/timer.cjs');
 
@@ -24,7 +23,7 @@ var timer = require('../timer/timer.cjs');
  * @return {Timer}
  */
 const sync = (callback = consts.noop) => {
-  return new timer.Timer({ duration: 1 * globals.globals.timeScale, onComplete: callback }, null, 0).resume();
+  return new timer.Timer({ duration: helpers.fromMs(1), onComplete: callback }, null, 0).resume();
 };
 
 /**

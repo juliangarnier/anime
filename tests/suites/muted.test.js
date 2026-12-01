@@ -6,6 +6,7 @@ import {
   animate,
   createTimeline,
   createTimer,
+  utils,
 } from '../../dist/modules/index.js';
 
 import {
@@ -212,6 +213,45 @@ suite('Muted', () => {
     expect(target.x).to.equal(105);
     animation.revert();
     expect(target.x).to.equal(10);
+  });
+
+  test('Leaves a target property named muted unchanged', () => {
+    const target = { muted: false };
+    const animation = animate(target, { muted: true, duration: 100, autoplay: false });
+    animation.seek(100);
+    expect(target.muted).to.equal(false);
+    utils.set(target, { muted: true });
+    expect(target.muted).to.equal(false);
+    animation.revert();
+  });
+
+  test('Leaves muted animation and timeline completion listeners pending', async () => {
+    let completed = 0;
+    const instances = [
+      animate({ x: 0 }, { x: 100, duration: 100, muted: true, autoplay: false }),
+      createTimeline({ muted: true, autoplay: false }).add({ x: 0 }, { x: 100, duration: 100 }),
+    ];
+    for (const instance of instances) {
+      instance.then(() => { completed++; });
+      instance.seek(100);
+      expect(instance.completed).to.equal(true);
+    }
+    await Promise.resolve();
+    expect(completed).to.equal(0);
+    instances.forEach(instance => instance.cancel());
+  });
+
+  test('Preserves timer time and suppresses callbacks when muted', () => {
+    const calls = [];
+    const callbacks = Object.fromEntries(['onBegin', 'onUpdate', 'onLoop', 'onPause', 'onComplete']
+      .map(name => [name, () => calls.push(name)]));
+    const timer = createTimer({ duration: 200, loop: 1, muted: true, autoplay: false, ...callbacks });
+    timer.seek(150);
+    expect(timer.currentTime).to.equal(150);
+    timer.seek(400);
+    expect([timer.currentIteration, timer.completed]).to.deep.equal([1, true]);
+    expect(calls).to.deep.equal([]);
+    timer.cancel();
   });
 
 });

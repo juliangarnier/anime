@@ -1,16 +1,4 @@
 /**
- * @import {
- *   EasingFunction,
- *   EasingFunctionWithParams,
- *   EasingParam,
- *   BackEasing,
- *   ElasticEasing,
- *   PowerEasing,
- * } from '../../types/index.js'
-*/
-/** @type {PowerEasing} */
-export const easeInPower: PowerEasing;
-/**
  * @callback EaseType
  * @param {EasingFunction} Ease
  * @return {EasingFunction}
@@ -123,8 +111,8 @@ export type EasesFunctions = {
     inOutElastic: ElasticEasing;
     outInElastic: ElasticEasing;
 };
-import type { PowerEasing } from '../../types/index.js';
 import type { EasingFunction } from '../../types/index.js';
 import type { EasingParam } from '../../types/index.js';
+import type { PowerEasing } from '../../types/index.js';
 import type { BackEasing } from '../../types/index.js';
 import type { ElasticEasing } from '../../types/index.js';

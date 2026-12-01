@@ -102,7 +102,7 @@ export class Draggable {
     /** @type {Number} */
     velocityTime: number;
     /** @type {Number} */
-    velocity: number;
+    _velocity: number;
     /** @type {Number} */
     angle: number;
     /** @type {JSAnimation} */
@@ -157,6 +157,7 @@ export class Draggable {
     get x(): number;
     set y(y: number);
     get y(): number;
+    get velocity(): number;
     set progressX(x: number);
     get progressX(): number;
     set progressY(y: number);

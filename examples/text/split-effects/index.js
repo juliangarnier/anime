@@ -1,30 +1,31 @@
 import {
   animate,
   createTimeline,
+  createTimer,
   stagger,
   splitText,
   utils,
-} from '../../../dist/modules/index.js';
+} from 'animejs';
 
-import { GUI } from 'tweaks/gui';
+// Edit split and debug in the editor, 1 or 0. A click tidies the words up.
+const settings = {};
+utils.set(settings, { id: 'Split effects settings', split: 1, debug: 0 });
 
 const coords = [];
 
 let split;
-let isSplit = false;
-let canReorder = false;
+let isSplit = 0;
+let debug = 0;
 
-const splitAndAnimate = (debug = false) => {
-  isSplit = true;
-  canReorder = false;
-
+const splitAndAnimate = () => {
   split = splitText('p', {
     lines: true,
-    debug,
+    debug: settings.debug,
   });
 
   split.addEffect(split => {
     return createTimeline({
+      id: 'Split effects lines timeline',
       defaults: {
         alternate: true,
         loop: true,
@@ -34,11 +35,13 @@ const splitAndAnimate = (debug = false) => {
       },
     })
     .add(split.lines, {
+      id: 'Split effects lines float',
       color: { from: 'var(--sega-1)' },
       y: -10,
       scale: 1.1,
     }, stagger(100, { start: 0 }))
     .add(split.words, {
+      id: 'Split effects words pulse',
       scale: [.98, 1.04],
     }, stagger(100, { use: 'data-line', start: 0 }))
     .init()
@@ -49,7 +52,6 @@ const splitAndAnimate = (debug = false) => {
       const c = coords[i];
       if (c) utils.set($el, { x: c.x, y: c.y });
       $el.addEventListener('pointerenter', () => {
-        canReorder = true;
         animate($el, {
           x: utils.random(-50, 50),
           y: utils.random(-50, 50),
@@ -66,34 +68,28 @@ const revert = () => {
   if (!split) return;
   split.revert();
   coords.length = 0;
-  isSplit = false;
-  canReorder = false;
 };
 
 const reorder = () => {
   if (!split) return;
-  animate(split.words, { x: 0, y: 0, ease: 'inOutExpo' });
-  canReorder = false;
+  animate(split.words, { id: 'Split effects words reorder', x: 0, y: 0, ease: 'inOutExpo' });
 };
 
-splitAndAnimate();
+addEventListener('click', reorder);
 
-GUI.render(() => {
-  if (!GUI.BeginPanel('Split effects')) return;
-  const debugRef = GUI.Ref('debug', false);
-  GUI.BeginGroup('actions', 'div.row');
-    if (isSplit) {
-      if (GUI.ButtonInput('Revert')) revert();
-    } else {
-      if (GUI.ButtonInput('Split')) splitAndAnimate(debugRef());
+createTimer({
+  id: 'Split effects settings watcher',
+  onUpdate: () => {
+    if (debug !== settings.debug) {
+      debug = settings.debug;
+      if (split) {
+        split.debug = settings.debug;
+        split.refresh();
+      }
     }
-    if (canReorder) {
-      if (GUI.ButtonInput('Tidy up')) reorder();
+    if (isSplit !== settings.split) {
+      isSplit = settings.split;
+      isSplit ? splitAndAnimate() : revert();
     }
-    if (GUI.ToggleButtonInput('Debug', debugRef) && split) {
-      split.debug = debugRef();
-      split.refresh();
-    }
-  GUI.EndGroup('actions');
-  GUI.EndPanel();
+  },
 });

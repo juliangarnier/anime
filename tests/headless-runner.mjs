@@ -6,29 +6,10 @@
 //
 // Requires a local Chrome/Chromium (puppeteer-core does not bundle one).
 
-import http from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { serve } from './server.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
-  '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.map': 'application/json' };
-
-// Serve the repo; rewrite the three CDN importmap to local files (same-origin, no network/CORS).
-const server = http.createServer(async (req, res) => {
-  try {
-    const url = decodeURIComponent(req.url.split('?')[0]);
-    let data = await readFile(ROOT + url);
-    if (url === '/tests/index.html') {
-      data = Buffer.from(String(data).replaceAll(/https:\/\/unpkg\.com\/three@[^/]+\/build\//g, '/node_modules/three/build/'));
-    }
-    res.writeHead(200, { 'Content-Type': MIME[extname(url)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-    res.end(data);
-  } catch { res.writeHead(404); res.end('404 ' + req.url); }
-});
-await new Promise(r => server.listen(0, r));
+const server = await serve();
 const port = server.address().port;
 
 const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--use-gl=angle', '--ignore-gpu-blocklist'],

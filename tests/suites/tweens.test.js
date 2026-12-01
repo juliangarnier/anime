@@ -566,4 +566,14 @@ suite('Tweens', () => {
 
   });
 
+  test('Replaces an animation of the same property that is scheduled to start after it', () => {
+    const target = { x: 0 };
+    const scheduled = animate(target, { x: 200, delay: 200, duration: 100, autoplay: false });
+    const animation = animate(target, { x: 300, duration: 100, autoplay: false });
+    animation.seek(100);
+    expect(scheduled.cancelled).to.equal(true);
+    expect(target.x).to.equal(300);
+    animation.revert();
+  });
+
 });

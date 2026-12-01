@@ -212,6 +212,32 @@ suite('Units', () => {
     expect(getChildAtIndex(animation, 0)._toNumber).to.equal(180);
   });
 
+  test('Converts viewport units whatever the sizing of the element', () => {
+    const $container = document.createElement('div');
+    $container.innerHTML = `
+      <img data-vw="11" style="display:block;max-width:20px">
+      <span data-vw="12">text</span>
+      <div data-vw="13" style="display:none"></div>
+      <div data-vw="14" style="box-sizing:content-box;padding:0 30px;border:5px solid"></div>
+      <div style="display:flex;width:50px"><div data-vw="15"></div></div>
+      <div data-vw="16" style="min-width:300px"></div>
+    `;
+    document.body.appendChild($container);
+    // Each case converts its own number, the conversion cache would hide a case that reuses one
+    const converted = Array.from($container.querySelectorAll('[data-vw]')).map($el => {
+      const vw = +(/** @type {HTMLElement} */($el).dataset.vw);
+      const animation = animate($el, { x: { from: `${vw}vw`, to: '0px' }, duration: 100, autoplay: false });
+      animation.seek(0);
+      const px = parseFloat(/** @type {HTMLElement} */($el).style.transform.replace('translateX(', ''));
+      animation.cancel();
+      return Math.abs(px - innerWidth * vw / 100) < .5;
+    });
+    $container.remove();
+    // Correct: each value is its share of the viewport width, broken: a max-width, an inline box, a hidden
+    // element, padding and borders, a shrinking flex item, or a min-width change the measured width
+    expect(converted).to.deep.equal([true, true, true, true, true, true]);
+  });
+
   test('Inherits target units for numeric endpoints', () => {
     const target = { x: '10px' };
     const animation = animate(target, { x: [0, 20], duration: 100, ease: 'linear', autoplay: false });

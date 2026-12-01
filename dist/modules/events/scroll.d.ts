@@ -159,6 +159,10 @@ declare class ScrollContainer {
     /** @type {Number} */
     prevScrollY: number;
     /** @type {Number} */
+    prevScrollTime: number;
+    /** @type {Number} */
+    scrollDeltaTime: number;
+    /** @type {Number} */
     scrollWidth: number;
     /** @type {Number} */
     scrollHeight: number;

@@ -1,3 +1,5 @@
+export function resetTimerProperties(timer: Timer, softReset: boolean, isPastEnd?: boolean): void;
+export function stretchTimer(timer: Timer, duration: number): number | undefined;
 /**
  * Base class used to create Timers, Animations and Timelines
  */
@@ -12,7 +14,7 @@ export class Timer extends Clock {
     id: string | number;
     /** @type {Timeline} */
     parent: Timeline;
-    duration: number;
+    _duration: number;
     /** @type {Boolean} */
     backwards: boolean;
     /** @type {Boolean} */
@@ -36,7 +38,7 @@ export class Timer extends Clock {
     /** @type {Callback<this>} */
     onComplete: Callback<this>;
     /** @type {Number} */
-    iterationDuration: number;
+    _iterationDuration: number;
     /** @type {Number} */
     iterationCount: number;
     /** @type {Boolean|ScrollObserver} */
@@ -71,6 +73,8 @@ export class Timer extends Clock {
     _priority: number;
     set cancelled(cancelled: boolean);
     get cancelled(): boolean;
+    get duration(): number;
+    get iterationDuration(): number;
     set currentTime(time: number);
     get currentTime(): number;
     set iterationCurrentTime(time: number);
@@ -118,10 +122,9 @@ export class Timer extends Clock {
     cancel(): this;
     /**
      * @param  {Number} newDuration
-     * @param  {Boolean} [isParentStretch]
      * @return {this}
      */
-    stretch(newDuration: number, isParentStretch?: boolean): this;
+    stretch(newDuration: number): this;
     /**
       * Cancels the timer by seeking it back to 0 and reverting the attached scroller if necessary
       * @param {Boolean} [render] Pass false to skip the seek to 0 and leave the clock where it is
@@ -129,7 +132,7 @@ export class Timer extends Clock {
       */
     revert(render?: boolean): this;
     /**
-      * Imediatly completes the timer, cancels it and triggers the onComplete callback
+      * Immediately completes the timer, cancels it and triggers the onComplete callback
       * @param  {Boolean|Number} [muteCallbacks]
       * @return {this}
       */

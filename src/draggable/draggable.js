@@ -31,6 +31,8 @@ import {
   abs,
   now,
   isNum,
+  toMs,
+  fromMs,
 } from '../core/helpers.js';
 
 import {
@@ -360,7 +362,7 @@ export class Draggable {
     /** @type {Number} */
     this.velocityTime = now();
     /** @type {Number} */
-    this.velocity = 0;
+    this._velocity = 0;
     /** @type {Number} */
     this.angle = 0;
     /** @type {JSAnimation} */
@@ -375,6 +377,7 @@ export class Draggable {
     this.touchActionStyles = null;
     this.transforms = new Transforms(this.$target);
     this.overshootCoords = { x: 0, y: 0 };
+    const overshootDuration = fromMs(1);
     this.overshootTicker = new Timer({
       autoplay: false,
       onUpdate: () => {
@@ -382,8 +385,8 @@ export class Draggable {
         this.manual = true;
         // Use a duration of 1 to prevent the animatable from completing immediately to prevent issues with onSettle()
         // https://github.com/juliangarnier/anime/issues/1045
-        if (!this.disabled[0]) this.animate[this.xProp](this.overshootCoords.x, 1);
-        if (!this.disabled[1]) this.animate[this.yProp](this.overshootCoords.y, 1);
+        if (!this.disabled[0]) this.animate[this.xProp](this.overshootCoords.x, overshootDuration);
+        if (!this.disabled[1]) this.animate[this.yProp](this.overshootCoords.y, overshootDuration);
       },
       onComplete: () => {
         this.manual = false;
@@ -434,7 +437,7 @@ export class Draggable {
       if (!this.manual) {
         this.deltaX = 0;
         this.deltaY = 0;
-        this.velocity = 0;
+        this._velocity = 0;
         this.velocityStack[0] = 0;
         this.velocityStack[1] = 0;
         this.velocityStack[2] = 0;
@@ -444,7 +447,7 @@ export class Draggable {
     };
     this.resizeTicker = new Timer({
       autoplay: false,
-      duration: 150 * globals.timeScale,
+      duration: fromMs(150),
       onComplete: () => {
         this.onResize(this);
         this.refresh();
@@ -474,16 +477,17 @@ export class Draggable {
     const prevTime = this.velocityTime;
     const curTime = now();
     const elapsed = curTime - prevTime;
-    if (elapsed < 17) return this.velocity;
+    if (elapsed < 17) return this._velocity;
     this.velocityTime = curTime;
     const velocityStack = this.velocityStack;
     const vMul = this.velocityMultiplier;
-    const minV = this.minVelocity;
-    const maxV = this.maxVelocity;
+    // Clamp in px per ms, minVelocity and maxVelocity are in px per time unit like velocity.
+    const minV = fromMs(this.minVelocity);
+    const maxV = fromMs(this.maxVelocity);
     const vi = this.velocityStackIndex;
     velocityStack[vi] = round(clamp((sqrt(dx * dx + dy * dy) / elapsed) * vMul, minV, maxV), 5);
     const velocity = max(velocityStack[0], velocityStack[1], velocityStack[2]);
-    this.velocity = velocity;
+    this._velocity = velocity;
     this.velocityStackIndex = (vi + 1) % 3;
     return velocity;
   }
@@ -538,6 +542,11 @@ export class Draggable {
 
   set y(y) {
     this.setY(y, false);
+  }
+
+  // Read the velocity in px per time unit, the release physics keeps it in px per ms.
+  get velocity() {
+    return toMs(this._velocity);
   }
 
   get progressX() {
@@ -700,7 +709,7 @@ export class Draggable {
     this.dragSpeed = setValue(parseDraggableFunctionParameter(params.dragSpeed, this), 1);
     this.dragThreshold = this.isFinePointer ? dragThreshold.mouse : dragThreshold.touch;
     this.minVelocity = setValue(parseDraggableFunctionParameter(params.minVelocity, this), 0);
-    this.maxVelocity = setValue(parseDraggableFunctionParameter(params.maxVelocity, this), 50);
+    this.maxVelocity = setValue(parseDraggableFunctionParameter(params.maxVelocity, this), toMs(50));
     this.velocityMultiplier = setValue(parseDraggableFunctionParameter(params.velocityMultiplier, this), 1);
     this.cursor = parsedCursorStyles === false ? false : cursorStyles;
     this.updateBoundingValues();
@@ -827,7 +836,7 @@ export class Draggable {
       new JSAnimation(scroll, {
         x: round(scroll.x + (l ? l - gap : r ? r + gap : 0), 0),
         y: round(scroll.y + (t ? t - gap : b ? b + gap : 0), 0),
-        duration: isUnd(duration) ? 350 * globals.timeScale : duration,
+        duration: isUnd(duration) ? fromMs(350) : duration,
         ease,
         onUpdate: () => {
           this.canScroll = false;
@@ -869,7 +878,7 @@ export class Draggable {
       const [ disabledX, disabledY ] = this.disabled;
       const destX = clamp(snap(x, this.snapX), bl, br);
       const destY = clamp(snap(y, this.snapY), bt, bb);
-      const dur = isUnd(duration) ? 350 * globals.timeScale : duration;
+      const dur = isUnd(duration) ? fromMs(350) : duration;
       if (!disabledX && (ob === 1 || ob === 3)) this.animate[this.xProp](destX, dur, ease);
       if (!disabledY && (ob === 2 || ob === 3)) this.animate[this.yProp](destY, dur, ease);
     }
@@ -909,7 +918,7 @@ export class Draggable {
     this.pointer[7] = y;
     this.deltaX = 0;
     this.deltaY = 0;
-    this.velocity = 0;
+    this._velocity = 0;
     this.velocityStack[0] = 0;
     this.velocityStack[1] = 0;
     this.velocityStack[2] = 0;
@@ -1065,8 +1074,8 @@ export class Draggable {
       const directionX = dx === cr ? cx > cr ? -1 : 1 : cx < cl ? -1 : 1;
       const distanceX = round(cx - dx, 0);
       springX.velocity = disabledY && hasReleaseSpring ? distanceX ? (ds * directionX) / abs(distanceX) : 0 : pv;
-      const { ease, settlingDuration, restDuration } = springX;
-      durationX = cx === dx ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - (restDuration * globals.timeScale);
+      const { ease, settlingDuration, minSettlingDuration } = springX;
+      durationX = cx === dx ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - minSettlingDuration;
       if (hasReleaseSpring) easeX = ease;
       if (durationX > longestReleaseDuration) longestReleaseDuration = durationX;
     }
@@ -1075,8 +1084,8 @@ export class Draggable {
       const directionY = dy === cb ? cy > cb ? -1 : 1 : cy < ct ? -1 : 1;
       const distanceY = round(cy - dy, 0);
       springY.velocity = disabledX && hasReleaseSpring ? distanceY ? (ds * directionY) / abs(distanceY) : 0 : pv;
-      const { ease, settlingDuration, restDuration } = springY;
-      durationY = cy === dy ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - (restDuration * globals.timeScale);
+      const { ease, settlingDuration, minSettlingDuration } = springY;
+      durationY = cy === dy ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - minSettlingDuration;
       if (hasReleaseSpring) easeY = ease;
       if (durationY > longestReleaseDuration) longestReleaseDuration = durationY;
     }
@@ -1164,7 +1173,7 @@ export class Draggable {
     this.pointer[5] = 0;
     this.pointer[6] = 0;
     this.pointer[7] = 0;
-    this.velocity = 0;
+    this._velocity = 0;
     this.velocityStack[0] = 0;
     this.velocityStack[1] = 0;
     this.velocityStack[2] = 0;

@@ -3,7 +3,7 @@ import {
   animate,
   onScroll,
   stagger,
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 const isLandscapeMedia = matchMedia('(orientation: landscape)');
 
@@ -16,7 +16,7 @@ utils.$('.section').forEach($section => {
       axis: () => isLandscapeMedia.matches ? 'x' : 'y',
       enter: () => isLandscapeMedia.matches ? 'max-=25vw start+=25vw' : 'max start',
       leave: () => isLandscapeMedia.matches ? 'min+=25vw end-=25vw' : 'min end',
-      sync: .5,
+      sync: .52,
       debug: true,
     }),
   });

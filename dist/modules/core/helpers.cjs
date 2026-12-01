@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -35,8 +35,8 @@ const toLowerCase = str => str.replace(consts.lowerCaseRgx, '$1-$2').toLowerCase
  */
 const stringStartsWith = (str, sub) => str.indexOf(sub) === 0;
 
-// Note: Date.now is used instead of performance.now since it is precise enough for timings calculations, performs slightly faster and works in Node.js environement.
-const now = Date.now;
+// Read performance.now, the clock of the requestAnimationFrame timestamp, so the times of the engine loop and of the other calls compare.
+const now = performance.now.bind(performance);
 
 // Types checkers
 
@@ -178,12 +178,53 @@ const lerp = (start, end, factor) => factor === 1 ? end : factor === 0 ? start :
 const clampInfinity = v => v === Infinity ? consts.maxValue : v === -Infinity ? -consts.maxValue : v;
 
 /**
+ * Rounds a time in milliseconds to 7 decimals
+ * A time below the rounding precision keeps its value, so a stretch to 0 keeps the proportions of its parts.
+ *
+ * @param  {Number} v - Time value to round
+ * @return {Number}
+ */
+const roundTime = v => abs(v) < consts.minValue ? v : round(v, 7);
+
+/**
  * Normalizes time value with minimum threshold
  *
  * @param  {Number} v - Time value to normalize
  * @return {Number}
  */
-const normalizeTime = v => v <= consts.minValue ? consts.minValue : clampInfinity(round(v, 11));
+const normalizeTime = v => v <= 0 ? consts.minValue : clampInfinity(roundTime(v));
+
+/**
+ * Returns the duration of all the iterations and the loop delays between them
+ *
+ * @param  {Number} iterationDuration
+ * @param  {Number} loopDelay
+ * @param  {Number} iterationCount
+ * @return {Number}
+ */
+const getTotalDuration = (iterationDuration, loopDelay, iterationCount) => clampInfinity(iterationCount > 1 ? round((iterationDuration + loopDelay) * iterationCount - loopDelay, 7) : iterationDuration) || consts.minValue;
+
+// Read the time unit through a local binding, V8 then folds it in seek.
+// Reading the imported globals there cost 2.4 to 5.3 percent on one property updates in Chrome.
+const timeSettings = globals.globals;
+
+/**
+ * Converts a time in the unit of engine.timeUnit to milliseconds
+ * Rounds to the precision of all derived times, so a time written in seconds equals the stored time.
+ *
+ * @param  {Number} time
+ * @return {Number}
+ */
+// Round inline, a call to round here made one property seeks 4 percent slower in Chrome.
+const toMs = time => _round(time * timeSettings.timeScale * 1e7) / 1e7;
+
+/**
+ * Converts a time in milliseconds to the unit of engine.timeUnit
+ *
+ * @param  {Number} time
+ * @return {Number}
+ */
+const fromMs = time => time / timeSettings.timeScale;
 
 // Arrays
 
@@ -246,7 +287,8 @@ function completionThen(callback = consts.noopModifier) {
           if (isFnc(listener)) {
             callbacks.push(listener);
           } else {
-            instance._resolve = consts.noop;
+            // The completing instance passes itself, so a queue moved to another instance drains once.
+            listener._resolve = consts.noop;
             for (let i = 0, l = callbacks.length; i < l; i++) callbacks[i]();
           }
         };
@@ -325,7 +367,9 @@ exports.cos = cos;
 exports.exp = exp;
 exports.floor = floor;
 exports.forEachChildren = forEachChildren;
+exports.fromMs = fromMs;
 exports.getCompletionThen = getCompletionThen;
+exports.getTotalDuration = getTotalDuration;
 exports.isArr = isArr;
 exports.isCol = isCol;
 exports.isColorFn = isColorFn;
@@ -353,8 +397,10 @@ exports.parseNumber = parseNumber;
 exports.pow = pow;
 exports.removeChild = removeChild;
 exports.round = round;
+exports.roundTime = roundTime;
 exports.sin = sin;
 exports.snap = snap;
 exports.sqrt = sqrt;
 exports.stringStartsWith = stringStartsWith;
 exports.toLowerCase = toLowerCase;
+exports.toMs = toMs;

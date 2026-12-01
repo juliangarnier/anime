@@ -10,6 +10,8 @@ import {
   stagger,
 } from '../../dist/modules/index.js';
 
+import { minValue } from '../../dist/modules/core/consts.js';
+
 /** @import { TimelineSyncTarget } from '../../dist/modules/types/index.js' */
 
 suite('Timeline markers', () => {
@@ -65,7 +67,7 @@ suite('Timeline markers', () => {
         const children = build(kind === 'timer' ? { duration: 75 } : 150);
         expect(children).to.deep.equal([tl._head]);
         expect(tl._head, 'native children exist while the editor hook is still running').to.not.equal(null);
-        expect(getChildAtIndex(tl, 0)._offset).to.equal(kind === 'timer' ? 100 : kind === 'call' ? 150 - 1e-11 : 150);
+        expect(getChildAtIndex(tl, 0)._offset).to.equal(kind === 'timer' ? 100 : kind === 'call' ? 150 - minValue : 150);
         finished = true;
       } };
       try {

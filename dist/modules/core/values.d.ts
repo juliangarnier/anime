@@ -21,6 +21,7 @@ export function getTweenType(target: Target, prop: string): tweenTypes;
 export function getOriginalAnimatableValue(target: Target, propName: string, tweenType?: tweenTypes, inlineValueStore?: InlineValueStore): string | number;
 export function getRelativeValue(x: number, y: number, operator: string): number;
 export function decomposeRawValue(rawValue: string | number | any): TweenDecomposedValue;
+export function setFromValue(tween: Tween, value: string | number): void;
 export function decomposeTweenValue(tween: Tween): TweenDecomposedValue;
 export function composeComplexValue(tween: Tween, progress: number, precision: number, stringify?: boolean): string | undefined;
 export type InlineValueStore = {

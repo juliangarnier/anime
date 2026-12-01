@@ -4,7 +4,7 @@ import {
   onScroll,
   createTimeline,
   animate,
-} from '../../dist/modules/index.js';
+} from 'animejs';
 
 const $cards = utils.$('.card');
 const $spinners = $cards.map($card => {
@@ -31,34 +31,39 @@ $spinners.forEach(($spinner, i) => {
 
 const brightness = v => `brightness(${v})`;
 
-utils.set('.front', { filter: stagger([.75, 1], { modifier: brightness }) });
-utils.set('.back',  { filter: stagger([1, .75], { modifier: brightness }) });
+utils.set('.front', { id: 'Sticky cards front brightness', filter: stagger([.75, 1], { modifier: brightness }) });
+utils.set('.back',  { id: 'Sticky cards back brightness', filter: stagger([1, .75], { modifier: brightness }) });
 
 createTimeline({
+  id: 'Sticky cards stack',
   defaults: {
     ease: 'linear',
     duration: 500,
     composition: 'blend',
   },
   autoplay: onScroll({
+    id: 'Sticky cards scroll',
     target: '.sticky-container',
     enter: 'top top',
     leave: 'bottom bottom',
-    sync: .5,
+    sync: .52,
     debug: true,
   }),
 })
 .add('.stack', {
+  id: 'Sticky cards stack flip',
   rotateY: [-180, 0],
   ease: 'in(2)',
 }, 0)
 .add('.spinner', {
+  id: 'Sticky cards spinner unwind',
   rotate: 0,
   rotateZ: { to: stagger([0, -360], { from: 'last' }), ease: 'inOut(2)' },
   transformOrigin: ['50% 100%', '50% 50%'],
   delay: stagger(1, { from: 'first' }),
 }, 0)
 .add('.card', {
+  id: 'Sticky cards lift',
   y: { to: '-60%', duration: 400 },
   delay: stagger(1, { from: 'first' }),
 }, 0)

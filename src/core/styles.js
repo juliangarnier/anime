@@ -99,7 +99,8 @@ export const revertValues = (renderable, inlineStylesOnly = false) => {
             } else {
               tween._number = n;
             }
-            tween._setter(tweenTarget, tween._number, tween);
+            // Mute the write, the setter of a timer target seeks it.
+            tween._setter(tweenTarget, tween._number, tween, 1);
           }
         } else if (tweenType === tweenTypes.OBJECT) {
           // Restore null and undefined on plain objects, only DOM styles treat them as missing values.

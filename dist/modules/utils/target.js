@@ -1,12 +1,12 @@
 /**
  * Anime.js - utils - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
 import { globals } from '../core/globals.js';
-import { replaceLookupsSymbol, minValue, valueTypes, compositionTypes } from '../core/consts.js';
+import { replaceLookupsSymbol, valueTypes, compositionTypes } from '../core/consts.js';
 import { isUnd, isStr, isCol, round } from '../core/helpers.js';
 import { convertColorStringValuesToRgbaArray } from '../core/colors.js';
 import { registerTargets, parseTargets } from '../core/targets.js';
@@ -108,7 +108,7 @@ const set = (targets, parameters) => {
   if (globals.editor && globals.editor.addSet) {
     return globals.editor.addSet(targets, parameters);
   }
-  parameters.duration = minValue;
+  parameters.duration = 0;
   // Do not overrides currently active tweens by default
   parameters.composition = setValue(parameters.composition, compositionTypes.none);
   // Skip init() and force rendering by playing the animation

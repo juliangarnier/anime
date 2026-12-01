@@ -361,13 +361,17 @@ suite('Keyframes', () => {
     const animation = animate($target, {
       x: [100,200,300,400],
       ease: 'linear',
-      duration: 4000, // each keyframes duration: utils.round(4000/3, 12)
+      duration: 4000, // each keyframes duration: utils.round(4000/3, 7), the last one takes the rest
       autoplay: false
     });
 
-    const keyDuration = utils.round(4000/3, 12);
+    const keyDuration = utils.round(4000/3, 7);
 
-    expect(animation.duration).to.equal(keyDuration * 3);
+    expect(animation.duration).to.equal(4000);
+    engine.timeUnit = 's';
+    const animationInSeconds = animate({ x: 0 }, { x: [100,200,300,400], duration: 4, autoplay: false });
+    engine.timeUnit = 'ms';
+    expect(animationInSeconds.duration).to.equal(4000);
 
     // Easing should be continuous throughout the sequence
     animation.seek(0);
@@ -376,8 +380,18 @@ suite('Keyframes', () => {
     expect($target.style.transform).to.equal('translateX(200px)');
     animation.seek(keyDuration * 2);
     expect($target.style.transform).to.equal('translateX(300px)');
-    animation.seek(keyDuration * 3);
+    animation.seek(4000);
     expect($target.style.transform).to.equal('translateX(400px)');
+  });
+
+  test('Percentage based keyframes at thirds of the duration add up to the duration', () => {
+    const keyframes = { [`${100 / 3}%`]: { x: 100 }, [`${200 / 3}%`]: { x: 200 }, '100%': { x: 300 } };
+    const animation = animate({ x: 0 }, { keyframes, duration: 1000, autoplay: false });
+    engine.timeUnit = 's';
+    const animationInSeconds = animate({ x: 0 }, { keyframes, duration: 1, autoplay: false });
+    engine.timeUnit = 'ms';
+    expect(animation.duration).to.equal(1000);
+    expect(animationInSeconds.duration).to.equal(1000);
   });
 
   test('Forward seek skipping a short trailing keyframe restores the last keyframe\'s to value', () => {
@@ -693,6 +707,24 @@ suite('Keyframes', () => {
     animation.cancel();
   });
 
+  test('Reaches the last keyframe value at the end of the animation', () => {
+    const target = { x: 0 };
+    const animation = animate(target, { x: [0, 1, 2, 7], duration: 193, ease: 'linear', autoplay: false });
+    // The end of 193 minus the last keyframe start of 128.6666666 gives 64.33333339999999, below its duration of 64.3333334.
+    animation.seek(193);
+    expect(target.x).to.equal(7);
+    animation.cancel();
+  });
+
+  test('Reaches the last keyframe value at the end of a stretched animation', () => {
+    const target = { x: 0 };
+    const animation = animate(target, { x: [{ to: 135, duration: 213 }, { to: 6.8, duration: 49.2 }, { to: 6.7, duration: 249.6 }, { to: 137, duration: 207.1 }], ease: 'linear', autoplay: false });
+    animation.stretch(1126.8);
+    animation.seek(1126.8);
+    expect(target.x).to.equal(137);
+    animation.cancel();
+  });
+
   test('Keeps the earlier animation keyframe after a loop wrap when a later animation overrode its last keyframe', () => {
     const target = { x: 0 };
     const tl = createTimeline({ loop: true, autoplay: false, defaults: { ease: 'linear' } })
@@ -704,6 +736,14 @@ suite('Keyframes', () => {
     tl.seek(600);
     expect(target.x).to.equal(5);
     tl.cancel();
+  });
+
+  test('Reaches the last keyframe value on a seek to a duration that keyframes split into decimals', () => {
+    const target = { x: 0 };
+    const animation = animate(target, { x: [0, 1, 2, 7], duration: 101, ease: 'linear', autoplay: false });
+    animation.seek(101);
+    expect(target.x).to.equal(7);
+    animation.cancel();
   });
 
 });

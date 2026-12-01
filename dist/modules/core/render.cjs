@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - CJS
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -41,9 +41,10 @@ var values = require('./values.cjs');
  * @param  {Boolean} forcedRender
  * @param  {Number} internalRender
  * @param  {Boolean} hasSharedProgress
+ * @param  {Number} muteCallbacks
  * @return {Number}
  */
-const renderSimpleTweens = (tween, iterationTime, forcedRender, internalRender, hasSharedProgress) => {
+const renderSimpleTweens = (tween, iterationTime, forcedRender, internalRender, hasSharedProgress, muteCallbacks) => {
   let hasRendered = 0;
   let sharedProgress = NaN;
   while (tween) {
@@ -70,7 +71,7 @@ const renderSimpleTweens = (tween, iterationTime, forcedRender, internalRender, 
         // Move the tween time only with a write, an internal render composes a value without one.
         // Write it in this branch, a test of internalRender on the walk branch cost 5 percent on timelines.
         tween._currentTime = tweenNewTime;
-        if (tween._setter) tween._setter(tween.target, value, tween);
+        if (tween._setter) tween._setter(tween.target, value, tween, muteCallbacks);
         else tween.target[tween.property] = value;
         hasRendered = 1;
       }
@@ -91,9 +92,9 @@ const renderSimpleTweens = (tween, iterationTime, forcedRender, internalRender, 
 const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
 
   const parent = tickable.parent;
-  const duration = tickable.duration;
+  const duration = tickable._duration;
   const completed = tickable.completed;
-  const iterationDuration = tickable.iterationDuration;
+  const iterationDuration = tickable._iterationDuration;
   const iterationCount = tickable.iterationCount;
   const _currentIteration = tickable._currentIteration;
   const _loopDelay = tickable._loopDelay;
@@ -102,9 +103,12 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
   const _hasChildren = tickable._hasChildren;
   const tickableDelay = tickable._delay;
   const tickablePrevAbsoluteTime = tickable._currentTime; // TODO: rename ._currentTime to ._absoluteCurrentTime
-  const tickableAbsoluteTime = time - tickableDelay;
-  const tickablePrevTime = helpers.clamp(tickablePrevAbsoluteTime, -tickableDelay, duration);
-  const tickableCurrentTime = helpers.clamp(tickableAbsoluteTime, -tickableDelay, duration);
+  // Convert the time to a number here, so V8 keeps it unboxed. The parameter read as is cost 10 to 19 percent on looped and timeline frames in node.
+  const tickableAbsoluteTime = +time;
+  // Clamp at the start of a positive delay or at the animation start, so a seek reaches the start of an animation with a negative delay.
+  const tickableStartTime = tickableDelay > 0 ? -tickableDelay : 0;
+  const tickablePrevTime = helpers.clamp(tickablePrevAbsoluteTime, tickableStartTime, duration);
+  const tickableCurrentTime = helpers.clamp(tickableAbsoluteTime, tickableStartTime, duration);
   const deltaTime = tickableAbsoluteTime - tickablePrevAbsoluteTime;
   const isCurrentTimeAboveZero = tickableCurrentTime > 0;
   const isCurrentTimeEqualOrAboveDuration = tickableCurrentTime >= duration;
@@ -120,11 +124,14 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
   // Execute the "expensive" iterations calculations only when necessary
   if (iterationCount > 1) {
     // bitwise NOT operator seems to be generally faster than Math.floor() across browsers
-    const period = iterationDuration + (isCurrentTimeEqualOrAboveDuration ? 0 : _loopDelay);
-    const currentIteration = ~~(tickableCurrentTime / period);
-    tickable._currentIteration = helpers.clamp(currentIteration, 0, iterationCount);
+    const period = iterationDuration + _loopDelay;
+    // Count a loop delay of a reversed timer with the next iteration, so it holds the start of that iteration like a backward playback.
+    const iterationProgress = (tickableCurrentTime + _reversed * _loopDelay) / period;
+    // Move the progress up by 1e-15 of its value, a few floating point steps, so a time at an iteration start that the division leaves below it starts that iteration at any iteration count.
+    // Stop at the last iteration, so a time that this moves to the end ends that iteration instead of starting one more.
+    const currentIteration = helpers.min(~~(iterationProgress + helpers.abs(iterationProgress) * 1e-15), iterationCount - 1);
     // Prevent the iteration count to go above the max iterations when reaching the end of the animation
-    if (isCurrentTimeEqualOrAboveDuration) tickable._currentIteration--;
+    tickable._currentIteration = isCurrentTimeEqualOrAboveDuration ? iterationCount - 1 : helpers.max(currentIteration, 0);
     isOdd = tickable._currentIteration % 2;
     // Derive the elapsed time from the truncation that gave currentIteration,
     // so a modulo under float drift at an iteration boundary cannot write the wrong end of the tween for one frame.
@@ -149,7 +156,8 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
     if (!muteCallbacks && !(parent && isRunningBackwards)) {
       tickable.onBegin(tickable);
     }
-  } else if (tickableAbsoluteTime <= 0) {
+  } else if (tickableAbsoluteTime <= 0 && !_hasChildren) {
+    // Keep began on a timeline until its children rendered, so they run their callbacks on a move back to its start.
     tickable.began = false;
   }
 
@@ -160,26 +168,32 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
   }
 
   // Render a timeline child from its offset instead of its delay so a seek covers the gap left by a truncated sibling.
-  const renderStartTime = parent && tickableDelay > 0 ? -tickableDelay : 0;
+  const renderStartTime = parent ? tickableStartTime : 0;
   const tickableLaterTime = tickableAbsoluteTime > tickablePrevAbsoluteTime ? tickableAbsoluteTime : tickablePrevAbsoluteTime;
   const tickableEarlierTime = tickableAbsoluteTime < tickablePrevAbsoluteTime ? tickableAbsoluteTime : tickablePrevAbsoluteTime;
   if (
     forcedTick ||
     // Skip a move that stays before the start or past the end, it changes no value.
     // Render the end also on a frame that the frame rate skips.
-    (tickMode === consts.tickModes.AUTO || isCurrentTimeEqualOrAboveDuration) &&
-    tickableLaterTime >= renderStartTime && tickableEarlierTime <= duration ||
-    isCurrentTimeEqualOrAboveDuration && !completed && isSetter // This prevents 0 duration tickables to be skipped
+    // Render a move back to the start on that frame too, the next update stays before the start and writes no value.
+    (tickMode === consts.tickModes.AUTO || isCurrentTimeEqualOrAboveDuration || !isCurrentTimeAboveZero && tickablePrevTime > 0) &&
+    tickableLaterTime >= renderStartTime && tickableEarlierTime <= duration
   ) {
 
-    if (isCurrentTimeAboveZero) {
+    // Take the time of the frames that the frame rate skipped, so deltaTime counts from the previous update.
+    const tickableSkippedTime = tickable._skippedTime;
+    tickable._skippedTime = 0;
+    // Update on a move back to the start too, it writes the start values like a move past the end writes the end values.
+    const isPrevOrCurrentTimeAboveZero = isCurrentTimeAboveZero || tickablePrevTime > 0;
+
+    if (isPrevOrCurrentTimeAboveZero) {
       // Trigger onUpdate callback before rendering
-      tickable.computeDeltaTime(tickablePrevTime);
+      tickable._deltaTime = tickableCurrentTime - tickablePrevTime + tickableSkippedTime;
       // Skip the call while the slot still holds noop, a page with one real callback makes this call site polymorphic for every animation.
       if (!muteCallbacks && tickable.onBeforeUpdate !== consts.noop) {
         tickable.onBeforeUpdate(tickable);
         // Update the owners again, the callback can seek the timeline or another child.
-        if (parent) /** @type {Timeline} */(parent).updateTakeovers(tickable._offset + time / tickable._speed);
+        if (parent) /** @type {Timeline} */(parent).updateTakeovers(tickable._offset + (time + tickableDelay) / tickable._speed);
       }
     }
 
@@ -203,7 +217,8 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
 
       // Take the short walk when every tween is simple so render skips the sibling gate and the value type switch.
       if (/** @type {JSAnimation} */(tickable)._hasSimpleTweens) {
-        if (renderSimpleTweens(tween, iterationTime, forcedRender, internalRender, hasSharedProgress) && isCurrentTimeAboveZero) hasRendered = 1;
+        // Terser inlines a single call as an immediately called arrow, which made minified simple tween updates 2 to 8 percent slower.
+        hasRendered = /*#__NOINLINE__*/ renderSimpleTweens(tween, iterationTime, forcedRender, internalRender, hasSharedProgress, muteCallbacks);
       } else {
 
         let sharedProgress = NaN;
@@ -287,7 +302,7 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
               tweenTarget = tween.target;
 
               if (tween._setter) {
-                tween._setter(tweenTarget, number, tween);
+                tween._setter(tweenTarget, number, tween, muteCallbacks);
               } else if (tweenIsObject) {
                 tweenTarget[tweenProperty] = value;
               } else if (tweenType === consts.tweenTypes.ATTRIBUTE) {
@@ -315,7 +330,7 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
                 }
               }
 
-              if (isCurrentTimeAboveZero) hasRendered = 1;
+              hasRendered = 1;
 
             } else {
               // Used for composing timeline tweens without having to do a real render
@@ -328,6 +343,9 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
         if (tweenTransformsNeedUpdate) tweenTargetTransformsStyle.transform = transforms.buildTransformString(tweenTargetTransformsProperties);
       }
 
+      // Clear hasRendered on a move that stays at or before the start, it calls no onRender.
+      // Clear it here, a test of the flag in each walk cost 1 percent on one property updates.
+      if (!isPrevOrCurrentTimeAboveZero) hasRendered = 0;
       // Same noop test as onBeforeUpdate, one real callback on the page makes this call site polymorphic.
       if (!muteCallbacks && hasRendered && /** @type {JSAnimation} */(tickable).onRender !== consts.noop) {
         /** @type {JSAnimation} */(tickable).onRender(/** @type {JSAnimation} */(tickable));
@@ -335,30 +353,33 @@ const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
     }
 
     // Same noop test as onBeforeUpdate, one real callback on the page makes this call site polymorphic.
-    if (!muteCallbacks && isCurrentTimeAboveZero && tickable.onUpdate !== consts.noop) {
+    if (!muteCallbacks && isPrevOrCurrentTimeAboveZero && tickable.onUpdate !== consts.noop) {
       tickable.onUpdate(tickable);
     }
 
+  } else if (tickMode === consts.tickModes.NONE) {
+    // Count the time of a frame that the frame rate skips above zero, a frame at or before the start begins the count again.
+    tickable._skippedTime = isCurrentTimeAboveZero ? tickable._skippedTime + tickableCurrentTime - tickablePrevTime : 0;
   }
 
   // End tweens rendering
 
   // Handle setters on timeline differently and allow re-trigering the onComplete callback when seeking backwards
   if (parent && isSetter) {
-    if (!muteCallbacks && (
+    if (
       // (tickableAbsoluteTime > 0 instead) of (tickableAbsoluteTime >= duration) to prevent floating point precision issues
       // see: https://github.com/juliangarnier/anime/issues/1088
-      (parent.began && !isRunningBackwards && tickableAbsoluteTime > 0 && !completed) ||
-      (isRunningBackwards && tickableAbsoluteTime <= consts.minValue && completed)
-    )) {
-      tickable.onComplete(tickable);
+      parent.began && completed === isRunningBackwards &&
+      (isRunningBackwards ? tickableAbsoluteTime <= consts.minValue : tickableAbsoluteTime > 0)
+    ) {
+      if (!muteCallbacks) tickable.onComplete(tickable);
       tickable.completed = !isRunningBackwards;
     }
   // If currentTime is both above 0 and at least equals to duration, handles normal onComplete or infinite loops
   } else if (isCurrentTimeAboveZero && isCurrentTimeEqualOrAboveDuration) {
     if (iterationCount === Infinity) {
       // Offset the tickable _startTime with its duration to reset _currentTime to 0 and continue the infinite timer
-      tickable._startTime += tickable.duration;
+      tickable._startTime += tickable._duration;
     } else if (tickable._currentIteration >= iterationCount - 1) {
       // By setting paused to true, we tell the engine loop to not render this tickable and removes it from the list on the next tick
       tickable.paused = true;
@@ -395,5 +416,28 @@ const tick = (tickable, time, muteCallbacks, internalRender, tickMode) => {
   if (tickable._hasChildren) /** @type {Timeline} */(tickable).renderChildren(time, muteCallbacks, internalRender, tickMode, previousIteration);
 };
 
+/**
+ * Composes the value of a tween at a progress into _value like render, without a write to its target.
+ * @param  {Tween} tween
+ * @param  {Number} progress
+ * @return {String|Number}
+ */
+const composeTweenValue = (tween, progress) => {
+  const modifier = tween._modifier;
+  const valueType = tween._valueType;
+  const isNumber = valueType === consts.valueTypes.NUMBER;
+  const precision = (isNumber && tween._tweenType === consts.tweenTypes.OBJECT) || progress === 0 || progress === 1 ? -1 : globals.globals.precision;
+  if (valueType === consts.valueTypes.COMPLEX) return tween._value = values.composeComplexValue(tween, progress, precision);
+  if (valueType === consts.valueTypes.COLOR) {
+    const fromNumbers = tween._fromNumbers;
+    const toNumbers = tween._toNumbers;
+    const channel = (/** @type {Number} */i) => helpers.round(/** @type {Number} */(modifier(Math.sqrt(fromNumbers[i] * fromNumbers[i] * (1 - progress) + toNumbers[i] * toNumbers[i] * progress))), 0);
+    return tween._value = `rgba(${channel(0)},${channel(1)},${channel(2)},${modifier(helpers.lerp(fromNumbers[3], toNumbers[3], progress))})`;
+  }
+  const number = modifier(helpers.round(helpers.lerp(tween._fromNumber, tween._toNumber, progress), precision));
+  return tween._value = isNumber ? number : `${number}${tween._unit}`;
+};
+
+exports.composeTweenValue = composeTweenValue;
 exports.render = render;
 exports.tick = tick;

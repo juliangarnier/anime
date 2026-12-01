@@ -1,3 +1,5 @@
+export function stretchAnimation(animation: JSAnimation | Timer, duration: number): number | undefined;
+export function refreshTweens(animation: JSAnimation): void;
 export class JSAnimation extends Timer {
     /**
      * @param {TargetsParam} targets
@@ -17,22 +19,21 @@ export class JSAnimation extends Timer {
     _hasSharedProgress: boolean;
     /** @type {Boolean} */
     _hasSimpleTweens: boolean;
+    /** @type {EasingFunction} */
+    _ease: EasingFunction;
     /** @type {TargetsArray} */
     targets: TargetsArray;
     /** @type {Callback<this>} */
     onRender: Callback<this>;
-    /** @type {EasingFunction} */
-    _ease: EasingFunction;
-    /**
-     * @param  {Number} newDuration
-     * @param  {Boolean} [isParentStretch]
-     * @return {this}
-     */
-    stretch(newDuration: number, isParentStretch?: boolean): this;
     /**
      * @return {this}
      */
     refresh(): this;
+    /**
+     * @param  {Number} newDuration
+     * @return {this}
+     */
+    stretch(newDuration: number): this;
     /**
      * Cancel the animation and revert all the values affected by this animation to their original state
      * @param {Boolean} [render] Pass false to restore the values without rendering the animation at 0
@@ -43,9 +44,9 @@ export class JSAnimation extends Timer {
 export function animate(targets: TargetsParam, parameters: AnimationParams): JSAnimation;
 import { Timer } from '../timer/timer.js';
 import type { Tween } from '../types/index.js';
+import type { EasingFunction } from '../types/index.js';
 import type { TargetsArray } from '../types/index.js';
 import type { Callback } from '../types/index.js';
-import type { EasingFunction } from '../types/index.js';
 import type { TargetsParam } from '../types/index.js';
 import type { AnimationParams } from '../types/index.js';
 import type { Timeline } from '../timeline/timeline.js';

@@ -21,7 +21,7 @@ export class Spring {
     b: number;
     completed: boolean;
     solverDuration: number;
-    settlingDuration: number;
+    _settlingDuration: number;
     /** @type {JSAnimation} */
     parent: JSAnimation;
     /** @type {Callback<JSAnimation, this>} */
@@ -32,6 +32,7 @@ export class Spring {
     calculateSDFromBD(): void;
     calculateBDFromSD(): void;
     compute(): void;
+    get settlingDuration(): number;
     /**
      * Lowest settlingDuration stretch can reach, the rest detection window scaled to the current
      * time unit. stretch refuses any target at or below it.

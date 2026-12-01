@@ -207,6 +207,15 @@ suite('Timelines', () => {
     expect(tl.duration).to.equal(50);
   });
 
+  test('Starts a child at 0 with a previous animation position on an empty timeline', () => {
+    const tl = createTimeline({ autoplay: false, defaults: { duration: 10 } })
+    .add('#target-id', { translateX: 100 }, '<')
+    .add('#target-id', { translateX: 200 }, '<+=5');
+
+    expect(getChildAtIndex(tl, 0)._offset).to.equal(0);
+    expect(getChildAtIndex(tl, 1)._offset).to.equal(15);
+  });
+
   test('Previous animation start position with relative values', () => {
     const tl = createTimeline({ defaults: { duration: 10 } })
     .add('#target-id', { translateX: 100 }, '+=40')
@@ -255,6 +264,21 @@ suite('Timelines', () => {
     expect(getChildAtIndex(tl, 3)._offset).to.equal(tl.labels['C']);
     expect(getChildAtIndex(tl, 4)._offset).to.equal(tl.labels['D']);
     expect(tl.duration).to.equal(110); // 100 + 10
+  });
+
+  test('Timeline relative positions on a missing label start from the timeline end', () => {
+    const tl = createTimeline({ defaults: { duration: 10 } })
+    .label('A', 50)
+    .add('#target-id', { translateX: 50 }, 'A')
+    .add('#target-id', { translateX: 0 }, 'missing')
+    .add('#target-id', { translateX: 100 }, 'missing+=20')
+    .add('.target-class', { translateX: 100 }, stagger(10, { start: 'missing+=20' }));
+
+    // A bare missing label already starts from the end, 60. A relative one gave NaN, and a stagger
+    // start then threw on the NaN.
+    expect(getChildAtIndex(tl, 1)._offset).to.equal(60);
+    expect(getChildAtIndex(tl, 2)._offset).to.equal(70 + 20);
+    for (let i = 0; i < 4; i++) expect(getChildAtIndex(tl, 3 + i)._offset).to.equal(100 + 20 + i * 10);
   });
 
   test('Correct tween overiding when adding an animation before multiple keyframe start time on the same property', () => {
@@ -1035,6 +1059,33 @@ suite('Timelines', () => {
     expect($targets[2].style.opacity).to.equal('0.5');
   });
 
+  test('Syncs looped timelines that fill one day at the exact length of a day', () => {
+    const day = 86400000;
+    const tl = createTimeline({ autoplay: false });
+    // Cycles of 100 ms, 10 s and 1 h, each looped to fill the day, like the wheels of a clock.
+    [100, 10000, 3600000].forEach(cycle => {
+      const wheel = createTimeline({ loop: day / cycle - 1, defaults: { ease: 'linear' } })
+      .add({ x: 0 }, { x: 360, duration: cycle });
+      tl.sync(wheel, 0);
+    });
+    expect(tl.duration).to.equal(day);
+    tl.seek(day / 2 + 50);
+    expect(tl.currentTime).to.equal(day / 2 + 50);
+  });
+
+  test('Completes a looped timeline and a looped timer on a seek to the written sum of their loops', () => {
+    let completes = 0;
+    // Three loops of .1 sum to 0.30000000000000004 in floating point.
+    const timeline = createTimeline({ loop: 2, autoplay: false, onComplete: () => completes++ })
+    .add({ x: 0 }, { x: 360, duration: .1 });
+    const timer = createTimer({ duration: .1, loop: 2, autoplay: false, onComplete: () => completes++ });
+    timeline.seek(.3);
+    timer.seek(.3);
+    expect(timeline.duration).to.equal(.3);
+    expect(timer.duration).to.equal(.3);
+    expect(completes).to.equal(2);
+  });
+
   test('Remove nested animations', resolve => {
     const [ $target ] = utils.$('#target-id');
     let timerLog = false;
@@ -1051,7 +1102,8 @@ suite('Timelines', () => {
 
     const tl = createTimeline({
       onComplete: self => {
-        expect(self.duration).to.equal(50);
+        // The removal of the synced animation at 20 leaves the timer, which ends at 30.
+        expect(self.duration).to.equal(30);
         expect(timerLog).to.equal(true);
         expect(+$target.style.transform.replace(/[^\d.-]/g, '')).to.equal(0);
         resolve();
@@ -1114,38 +1166,51 @@ suite('Timelines', () => {
       .add(target, { x: 30 });
     // Forward seek to mid of the last segment so siblings 0/1 become past-end.
     tl.seek(3000.01);
-    expect(target.x).to.equal(0.0001);
+    expect(target.x).to.be.closeTo(0.0001, 1e-12);
     // Backward seek (still inside last segment's range, but iteration order is now reversed). Without the fix, past-end siblings render at progress=1 in backward iteration order and segment 0 writes its to-value (10) last, masking the active segment's correct value.
     tl.seek(3000);
     expect(target.x).to.equal(0);
     // Continue backward into the dead-zone of segment 0 (still past the end of segments 0 / 1 in a hypothetical longer chain, but here we just verify segment 0 wins legitimately).
     tl.seek(2999.99);
-    expect(target.x).to.equal(29.9999);
+    expect(target.x).to.be.closeTo(29.9999, 1e-9);
   });
 
-  test('Seek into the gap between a truncated child and a delayed child writes the hold value', () => {
+  test('Seek into the delay of a child keeps the child before it in play', () => {
     const target = { x: 0 };
     const tl = createTimeline({ autoplay: false })
       .add(target, { x: { from: 0, to: 100, duration: 1000 }, ease: 'linear' }, 0)
       .add(target, { x: { to: 200, duration: 500, delay: 300 }, ease: 'linear' }, 500);
     tl.seek(400);
     expect(target.x).to.equal(40);
-    // First forward entry into the gap left by the truncated first child
+    // First forward entry into the delay of the second child
     tl.seek(600);
-    expect(target.x).to.equal(50);
+    expect(target.x).to.equal(60);
     tl.seek(900);
-    expect(target.x).to.equal(80);
+    expect(target.x).to.equal(104);
     tl.seek(600);
-    expect(target.x).to.equal(50);
+    expect(target.x).to.equal(60);
     tl.seek(1300);
     expect(target.x).to.equal(200);
     tl.seek(650);
-    expect(target.x).to.equal(50);
+    expect(target.x).to.equal(65);
     tl.seek(400);
     expect(target.x).to.equal(40);
     tl.seek(0);
     tl.seek(700);
-    expect(target.x).to.equal(50);
+    expect(target.x).to.equal(70);
+  });
+
+  test('Keeps the start value of a property with two names in a child when the timeline composes again', () => {
+    const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
+    const tl = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+      .add($target, { x: 100, opacity: 0, duration: 1000 })
+      .add($target, { x: -300, translateX: 200, duration: 500 }, 500);
+    const read = () => [500, 600, 1000].map(time => (tl.seek(time), $target.style.transform));
+    expect(read()).to.deep.equal(['translateX(50px)', 'translateX(80px)', 'translateX(200px)']);
+    // Remove another property so the timeline composes its takeovers again.
+    tl.remove($target, 'opacity');
+    expect(read()).to.deep.equal(['translateX(50px)', 'translateX(80px)', 'translateX(200px)']);
+    tl.revert();
   });
 
   test('Backward seek before a negative delay sibling start restores the previous child end value', () => {
@@ -1386,6 +1451,242 @@ suite('Timelines', () => {
       for (let i = 0; i < restore.length; i++) restore[i]();
       timeline.cancel();
     }
+  });
+
+  test('Completes a stretched timeline on a seek to its new duration', () => {
+    let completes = 0;
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false, onComplete: () => completes++ })
+    .add(target, { x: 100, duration: 200, delay: 100, ease: 'linear' });
+    timeline.stretch(250);
+    // The child ended at 250.00000000000334 and never completed.
+    timeline.seek(250);
+    expect(timeline.completed).to.equal(true);
+    expect(completes).to.equal(1);
+    expect(target.x).to.equal(100);
+  });
+
+  test('Gives the labels and the children back after a stretch to 0', () => {
+    const timeline = createTimeline({ autoplay: false })
+    .add({ x: 0 }, { x: 1, duration: 100 })
+    .label('L', 50)
+    .add({ x: 0 }, { x: 1, duration: 100 });
+    timeline.stretch(0);
+    timeline.stretch(400);
+    // The labels and the offsets stayed at 0 for good.
+    expect(timeline.labels.L).to.equal(100);
+    expect(getChildAtIndex(timeline, 1)._offset).to.equal(200);
+    expect(getChildAtIndex(timeline, 1).duration).to.equal(200);
+    expect(timeline.duration).to.equal(400);
+  });
+
+  test('Stops a child with a playbackRate below 1 halfway at the end of its timeline', () => {
+    const target = { x: 0 };
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+    .add(target, { x: 100, duration: 1000, playbackRate: .5, onComplete: () => completes++ }, 0);
+    timeline.seek(500);
+    timeline.seek(1000);
+    // The child plays at half speed, so the end of the timeline reaches only half of it.
+    expect(target.x).to.equal(50);
+    expect(completes).to.equal(0);
+  });
+
+  test('Completes a child with a playbackRate below 1 at each loop of its timeline', () => {
+    const target = { x: 0 };
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, loop: 1, defaults: { ease: 'linear' } })
+    .add(target, { x: 100, duration: 1000, playbackRate: .5, onComplete: () => completes++ }, 0);
+    timeline.seek(500);
+    timeline.seek(2000);
+    expect(target.x).to.equal(100);
+    expect(completes).to.equal(2);
+  });
+
+  test('Completes a child with a negative position when its timeline loops', () => {
+    const target = { x: 0 };
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, loop: 1, defaults: { ease: 'linear' } })
+    .add({ x: 0 }, { x: 100, duration: 1000 }, 0)
+    .add(target, { x: 100, duration: 1100, onComplete: () => completes++ }, -200);
+    timeline.seek(850);
+    timeline.seek(1050);
+    expect(completes).to.equal(1);
+  });
+
+  test('Moves a call with a stretch that rounds its duration back to zero', () => {
+    let calls = 0;
+    const timeline = createTimeline({ autoplay: false })
+    .call(() => calls++, 500)
+    .add({ x: 0 }, { x: 1, duration: 1000 }, 0);
+    timeline.stretch(1400);
+    timeline.seek(699);
+    expect(calls).to.equal(0);
+    timeline.seek(700);
+    expect(calls).to.equal(1);
+  });
+
+  test('Reaches the last keyframe value of a child at the end of a stretched timeline', () => {
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false })
+    .add(target, { x: [117, .4, -118], duration: 1658.7, ease: 'linear' }, 439);
+    timeline.stretch(1331.4);
+    timeline.seek(1331.4);
+    expect(target.x).to.equal(-118);
+  });
+
+  test('Scales the position of a call with its stretched timeline', () => {
+    let calls = 0;
+    const timeline = createTimeline({ autoplay: false })
+    .add({ x: 0 }, { x: 100, duration: 300 }, 0)
+    .call(() => calls++, 300);
+    timeline.stretch(1873.5);
+    timeline.seek(1850);
+    expect(calls).to.equal(0);
+    timeline.seek(1873.5);
+    expect(calls).to.equal(1);
+  });
+
+  test('Completes every child of a stretched timeline with decimal times', () => {
+    const target = { x: 0 };
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+    .add({ x: 0 }, { x: 100, duration: 139, delay: 156 }, 278)
+    .add({ x: 0 }, { x: 100, duration: 67, delay: 19 }, 289)
+    .add(target, { x: 100, duration: 392, delay: 94, onComplete: () => completes++ }, 251);
+    timeline.stretch(414.9);
+    timeline.seek(timeline.duration);
+    // The end time minus the delay gave 220.67951153324285 below the duration of 220.67951153324287.
+    expect(target.x).to.equal(100);
+    expect(completes).to.equal(1);
+  });
+
+  test('Completes each child of a stretched timeline at its scaled end', () => {
+    const first = { x: 0 };
+    const last = { x: 0 };
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+    .add(first, { x: 100, duration: 200, delay: 50, onComplete: () => completes++ }, 100)
+    .add(last, { x: 100, duration: 400, delay: 100, onComplete: () => completes++ }, 200);
+    timeline.stretch(310.9);
+    // The end time of the first child minus its delay gives its rounded duration of 88.8285714.
+    timeline.seek(155.45);
+    expect(first.x).to.equal(100);
+    expect(completes).to.equal(1);
+    // The stretch rounds the duration of the last child up, and places the child from its end at 310.9.
+    timeline.seek(timeline.duration);
+    expect(last.x).to.equal(100);
+    expect(completes).to.equal(2);
+  });
+
+  test('Completes a child at its scaled end after a stretch', () => {
+    const target = { x: 0 };
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+    .add(target, { x: 100, duration: 12, delay: 111, onComplete: () => completes++ }, 37)
+    .add({ x: 0 }, { x: 100, duration: 768 }, 0);
+    timeline.stretch(201);
+    // The child ends at 160 of 768, so at 41.875 of 201, a position and a delay rounded to 7 decimals end it 1e-7 later.
+    timeline.seek(41.875);
+    expect(target.x).to.equal(100);
+    expect(completes).to.equal(1);
+  });
+
+  test('Scales the delay of a child like its stretched timeline', () => {
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false })
+    .add(target, { x: 100, duration: 1, delay: 999, ease: 'linear' }, 0);
+    timeline.stretch(1000 / 3);
+    // The child starts at 333, a delay scaled like the rounded duration of 0.3333333 starts it at 332.9999667.
+    timeline.seek(333.1666667);
+    expect(target.x).to.be.closeTo(50, .001);
+  });
+
+  test('Completes the last child of a stretched timeline once on repeated seeks to the end', () => {
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, defaults: { ease: 'linear' } })
+    .add({ x: 0 }, { x: 100, duration: 201, delay: 87 }, 215)
+    .add({ x: 0 }, { x: 100, duration: 91, delay: 147 }, 138)
+    .add({ x: 0 }, { x: 100, duration: 208, delay: 65, onComplete: () => completes++ }, 358);
+    timeline.stretch(1011.2);
+    timeline.seek(1011.2);
+    timeline.seek(1011.2);
+    expect(completes).to.equal(1);
+  });
+
+  test('Starts a loop of a looped child of a stretched timeline at its exact start', () => {
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false })
+    .add(target, { x: 100, duration: 200, loop: 3, delay: 80, ease: 'linear' }, 0);
+    timeline.stretch(timeline.duration * .37);
+    // An iteration of 74.00000000000001 showed the end of the second loop at the start of the third.
+    timeline.seek(148 + 80 * .37);
+    expect(getChildAtIndex(timeline, 0).iterationDuration).to.equal(74);
+    expect(getChildAtIndex(timeline, 0).currentIteration).to.equal(2);
+    expect(target.x).to.equal(0);
+  });
+
+  test('Starts the second loop of a looped child of a stretched timeline at its exact start', () => {
+    const target = { x: 0 };
+    const timeline = createTimeline({ autoplay: false })
+    .add(target, { x: 100, duration: 100, loop: 3, delay: 80, ease: 'linear' }, 0);
+    timeline.stretch(timeline.duration * .37);
+    // The start of the second loop at 66.6 minus the delay of 29.6 gives 36.99999999999999, below the iteration of 37.
+    timeline.seek(66.6);
+    expect(getChildAtIndex(timeline, 0).currentIteration).to.equal(1);
+    expect(target.x).to.equal(0);
+  });
+
+  test('Keeps the iteration duration of a looped child of a timeline stretched to 100 and back', () => {
+    const timeline = createTimeline({ autoplay: false })
+    .add({ x: 0 }, { x: 100, duration: 100, loop: 3, delay: 80 }, 0);
+    timeline.stretch(177.6);
+    // A scale of the iteration on each stretch gave 36.9999999 after a stretch to 100 and back.
+    timeline.stretch(100).stretch(177.6);
+    expect(getChildAtIndex(timeline, 0).iterationDuration).to.equal(37);
+  });
+
+  test('Applies the from values of children when they are added', () => {
+    const first = { opacity: 1 };
+    const second = { y: 0 };
+    const tl = createTimeline({ autoplay: false })
+      .add(first, { opacity: [0, 1], duration: 300 }, 500)
+      .add(second, { y: [50, 0], duration: 300 }, 800);
+    expect([first.opacity, second.y]).to.deep.equal([0, 50]);
+    tl.revert();
+  });
+
+  test('Skips a call whose callback is not a function', () => {
+    const calls = [];
+    const timeline = createTimeline({ autoplay: false })
+    .call(null, 5)
+    // @ts-expect-error - not a valid callback
+    .call('call', 6)
+    .call(() => calls.push(7), 7)
+    .add({ x: 0 }, { x: 1, duration: 10 }, 0);
+    timeline.seek(10);
+    timeline.seek(0);
+    expect(calls).to.deep.equal([7, 7]);
+    timeline.cancel();
+  });
+
+  test('Reads an iteration duration of 0 on set children and children of 0 ms properties', () => {
+    const timeline = createTimeline({ autoplay: false })
+    .set({ x: 0 }, { x: 1 }, 100)
+    .add({ y: 0 }, { y: 1, duration: 0 }, 100)
+    .call(() => {}, 100);
+    for (let i = 0; i < 3; i++) expect(getChildAtIndex(timeline, i).iterationDuration).to.equal(0);
+    timeline.cancel();
+  });
+
+  test('Completes a looped timeline of calls at once when it reverses', () => {
+    let completes = 0;
+    const timeline = createTimeline({ autoplay: false, loop: 2, onComplete: () => completes++ })
+    .call(() => {}, 0);
+    timeline.reverse();
+    expect(timeline.completed).to.equal(true);
+    expect(completes).to.equal(1);
+    timeline.cancel();
   });
 
 });

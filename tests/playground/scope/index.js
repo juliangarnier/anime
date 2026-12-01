@@ -2,7 +2,7 @@ import {
   animate,
   utils,
   createScope,
-} from '../../../dist/modules/index.js';
+} from 'animejs';
 
 const scope = createScope({
   mediaQueries: { isSmall: '(max-width: 800px)' },

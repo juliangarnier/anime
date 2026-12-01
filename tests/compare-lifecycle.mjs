@@ -8,7 +8,7 @@ const seeds = +(process.argv[4] || 3000);
 if (!Number.isInteger(seeds) || seeds < 1) throw new Error('Use a positive integer seed count');
 // restart() reads the clock, so a clock the script advances keeps every seed replayable.
 let clock = 0;
-Date.now = () => clock;
+Date.now = performance.now = () => clock;
 const apis = [];
 for (const root of roots) {
   const api = await import(pathToFileURL(root + '/index.js'));

@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -86,7 +86,8 @@ const revertValues = (renderable, inlineStylesOnly = false) => {
             } else {
               tween._number = n;
             }
-            tween._setter(tweenTarget, tween._number, tween);
+            // Mute the write, the setter of a timer target seeks it.
+            tween._setter(tweenTarget, tween._number, tween, 1);
           }
         } else if (tweenType === tweenTypes.OBJECT) {
           // Restore null and undefined on plain objects, only DOM styles treat them as missing values.

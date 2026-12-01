@@ -79,7 +79,9 @@ export const noOriginalValueSymbol = Symbol();
 
 // Numbers
 
-export const minValue = 1e-11;
+export const minValue = 1e-7;
+// Half the step of the rounding of times to 7 decimals.
+export const timeTolerance = 5e-8;
 export const maxValue = 1e12;
 export const K = 1e3;
 export const maxFps = 240;
@@ -142,3 +144,4 @@ export const unitsExecRgx = /^([-+]?\d*\.?\d+(?:e[-+]?\d+)?)([a-z]+|%)$/i
 export const lowerCaseRgx = /([a-z])([A-Z])/g;
 export const relativeValuesExecRgx = /(\*=|\+=|-=)/;
 export const cssVariableMatchRgx = /var\(\s*(--[\w-]+)(?:\s*,\s*([^)]+))?\s*\)/;
+export const keywordTestRgx = /^[a-z]+$/i;

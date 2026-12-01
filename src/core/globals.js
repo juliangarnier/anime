@@ -75,7 +75,7 @@ export const globals = {
   defaults,
   /** @type {Number} */
   precision: 4,
-  /** @type {Number} equals 1 in ms mode, 0.001 in s mode */
+  /** @type {Number} equals 1 in ms mode, 1000 in s mode */
   timeScale: 1,
   /** @type {Number} */
   tickThreshold: 200,

@@ -168,6 +168,157 @@ suite('Layouts', () => {
     expect(getComputedStyle($item).transform).to.equal('matrix(0.707107, 0.707107, -0.707107, 0.707107, 0, 0)');
   });
 
+  test('Leaves a stylesheet transform to the stylesheet after a transition', () => {
+    const $root = mount(`
+      <div style="width:100px;height:100px">
+        <style>.spin { transform: rotate(45deg); } .open .spin { transform: rotate(10deg); }</style>
+        <div class="item spin" style="width:40px;height:40px"></div>
+      </div>
+    `);
+    const $item = /** @type {HTMLElement} */($root.querySelector('.item'));
+    const layout = createTestLayout($root, { children: ['.item'] });
+    layout.update(() => $root.classList.add('open'), { autoplay: false, duration: 100 }).complete();
+    // Correct: no inline transform, so later stylesheet changes apply, broken: the computed matrix stays inline
+    expect($item.style.transform).to.equal('');
+    const matrix = new DOMMatrix(getComputedStyle($item).transform);
+    expect(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI).to.be.closeTo(10, .01);
+  });
+
+  test('Animates a stylesheet transform from none after a completed transition', async () => {
+    const $root = mount(`
+      <div style="width:100px;height:100px">
+        <style>.spin { transform: rotate(45deg); } .open .spin { transform: none; }</style>
+        <div class="item spin" style="width:40px;height:40px"></div>
+      </div>
+    `);
+    const $item = /** @type {HTMLElement} */($root.querySelector('.item'));
+    const layout = createTestLayout($root, { children: ['.item'], ease: 'linear' });
+    const nextFrames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    layout.update(() => $root.classList.add('open'), { autoplay: false, duration: 100 }).complete();
+    await nextFrames();
+    const closing = layout.update(() => $root.classList.remove('open'), { autoplay: false, duration: 100 });
+    // The closing transition starts from none. A cleanup of the completed transition one frame later must not change that start.
+    await nextFrames();
+    closing.seek(50);
+    const matrix = new DOMMatrix(getComputedStyle($item).transform);
+    expect(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI).to.be.closeTo(22.5, 1);
+  });
+
+  test('Animates the size of an image, video, or canvas as a scale', () => {
+    const $root = mount(`
+      <div style="width:300px;height:300px">
+        <style>
+          .photo { display: block; width: 40px; height: 30px; transform: rotate(10deg); transform-origin: 5px 5px; }
+          .big .photo { width: 120px; height: 90px; margin-left: 60px; transform: translate(20px, 10px) rotate(-30deg); }
+        </style>
+        <canvas class="photo"></canvas>
+      </div>
+    `);
+    const $photo = /** @type {HTMLElement} */($root.querySelector('.photo'));
+    const expectRect = (rect) => {
+      const { left, top, width, height } = $photo.getBoundingClientRect();
+      expect([left, top, width, height].map((value, i) => Math.abs(value - rect[i]) < .5)).to.deep.equal([true, true, true, true]);
+    };
+    const { left, top, width, height } = $photo.getBoundingClientRect();
+    const oldRect = [left, top, width, height];
+    $root.classList.add('big');
+    const bigRect = $photo.getBoundingClientRect();
+    const newRect = [bigRect.left, bigRect.top, bigRect.width, bigRect.height];
+    $root.classList.remove('big');
+    const layout = createTestLayout($root, { children: ['.photo'], ease: 'linear' });
+    const transition = layout.update(() => $root.classList.add('big'), { autoplay: false, duration: 100 });
+    transition.seek(0);
+    expectRect(oldRect);
+    transition.seek(50);
+    // Correct: the box has its new width at once and a scale shows the size between, broken: the width animates, at 80px
+    expect($photo.offsetWidth).to.equal(120);
+    transition.complete();
+    expectRect(newRect);
+  });
+
+  test('Scales a video with child elements', () => {
+    const $root = mount(`
+      <div style="width:300px;height:300px">
+        <style>.clip { display: block; width: 40px; height: 30px; } .big .clip { width: 120px; height: 90px; }</style>
+        <video class="clip"><track kind="captions"></video>
+      </div>
+    `);
+    const $clip = /** @type {HTMLElement} */($root.querySelector('.clip'));
+    const layout = createTestLayout($root, { ease: 'linear' });
+    layout.update(() => $root.classList.add('big'), { autoplay: false, duration: 100 }).seek(50);
+    // Correct: its children never draw, so the video scales and has its new width, broken: the width animates, at 80px
+    expect($clip.offsetWidth).to.equal(120);
+  });
+
+  test('Starts a transition from the scaled size of an interrupted one', () => {
+    const $root = mount(`
+      <div style="width:300px;height:300px">
+        <style>
+          .photo { display: block; width: 40px; height: 30px; transform: rotate(10deg); transform-origin: 5px 5px; }
+          .big .photo { width: 120px; height: 90px; margin-left: 60px; transform: rotate(-30deg); }
+        </style>
+        <canvas class="photo"></canvas>
+      </div>
+    `);
+    const $photo = /** @type {HTMLElement} */($root.querySelector('.photo'));
+    const getRect = () => {
+      const { left, top, width, height } = $photo.getBoundingClientRect();
+      return [left, top, width, height];
+    };
+    const expectRect = (rect) => expect(getRect().map((value, i) => Math.abs(value - rect[i]) < .5)).to.deep.equal([true, true, true, true]);
+    const smallRect = getRect();
+    const layout = createTestLayout($root, { children: ['.photo'], ease: 'linear' });
+    layout.update(() => $root.classList.add('big'), { autoplay: false, duration: 100 }).seek(50);
+    const interruptedRect = getRect();
+    // The old state of this transition is the box at the new size with a scale in its committed transform
+    const closing = layout.update(() => $root.classList.remove('big'), { autoplay: false, duration: 100 });
+    closing.seek(0);
+    expectRect(interruptedRect);
+    closing.complete();
+    expectRect(smallRect);
+  });
+
+  test('Scales a stretched content to a new aspect ratio', () => {
+    const $root = mount(`
+      <div style="width:300px;height:300px">
+        <style>.photo { display: block; width: 40px; height: 30px; } .wide .photo { width: 120px; }</style>
+        <canvas class="photo"></canvas>
+      </div>
+    `);
+    const $photo = /** @type {HTMLElement} */($root.querySelector('.photo'));
+    const layout = createTestLayout($root, { ease: 'linear' });
+    layout.update(() => $root.classList.add('wide'), { autoplay: false, duration: 100 }).seek(50);
+    const { left, width, height } = $photo.getBoundingClientRect();
+    const frame = [left - $root.getBoundingClientRect().left, width, height];
+    // Correct: the canvas fills its box, so it scales and shows the frame of a width animation, 80 by 30 at the same left,
+    // broken: the ratio check keeps the width animation, with the layout width at 80px instead of 120px
+    expect($photo.offsetWidth).to.equal(120);
+    expect(frame.map((value, i) => Math.abs(value - [0, 80, 30][i]) < .5)).to.deep.equal([true, true, true]);
+  });
+
+  test('Keeps the width and height animation of elements that a scale would distort', () => {
+    const $root = mount(`
+      <div style="width:300px;height:300px">
+        <style>
+          .item { display: block; box-sizing: border-box; width: 40px; height: 30px; }
+          .big .item { width: 120px; height: 90px; }
+          .big .stretched { height: 30px; }
+          .big .collapsed { width: 0; }
+        </style>
+        <canvas class="item" style="border: 1px solid"></canvas>
+        <canvas class="item stretched" style="object-fit: cover"></canvas>
+        <div class="item"></div>
+        <canvas class="item collapsed"></canvas>
+      </div>
+    `);
+    const items = /** @type {Array<HTMLElement>} */(Array.from($root.querySelectorAll('.item')));
+    const layout = createTestLayout($root, { ease: 'linear' });
+    layout.update(() => $root.classList.add('big'), { autoplay: false, duration: 100 }).seek(50);
+    // Correct: a border, a new aspect ratio with a cropped content, a box with content, and a box of zero size each keep a
+    // width animation, at 80px and 20px, broken: the new width at once, 120px and 0px
+    expect(items.map($item => $item.offsetWidth)).to.deep.equal([80, 80, 80, 20]);
+  });
+
   test('Keeps unitless transforms after a transition with units', () => {
     const $root = mount('<div style="width:200px;height:200px"><div class="item" style="width:40px;height:40px"></div></div>');
     const $item = /** @type {HTMLElement} */($root.querySelector('.item'));

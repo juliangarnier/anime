@@ -3,7 +3,6 @@ import {
 } from '../core/globals.js';
 
 import {
-  minValue,
   compositionTypes,
   valueTypes,
   replaceLookupsSymbol,
@@ -144,7 +143,7 @@ export const set = (targets, parameters) => {
   if (globals.editor && globals.editor.addSet) {
     return globals.editor.addSet(targets, parameters);
   }
-  parameters.duration = minValue;
+  parameters.duration = 0;
   // Do not overrides currently active tweens by default
   parameters.composition = setValue(parameters.composition, compositionTypes.none);
   // Skip init() and force rendering by playing the animation

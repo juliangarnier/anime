@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -86,7 +86,9 @@ const noOriginalValueSymbol = Symbol();
 
 // Numbers
 
-const minValue = 1e-11;
+const minValue = 1e-7;
+// Half the step of the rounding of times to 7 decimals.
+const timeTolerance = 5e-8;
 const maxValue = 1e12;
 const K = 1e3;
 const maxFps = 240;
@@ -149,5 +151,6 @@ const unitsExecRgx = /^([-+]?\d*\.?\d+(?:e[-+]?\d+)?)([a-z]+|%)$/i;
 const lowerCaseRgx = /([a-z])([A-Z])/g;
 const relativeValuesExecRgx = /(\*=|\+=|-=)/;
 const cssVariableMatchRgx = /var\(\s*(--[\w-]+)(?:\s*,\s*([^)]+))?\s*\)/;
+const keywordTestRgx = /^[a-z]+$/i;
 
-export { K, colorFunctionExecRgx, compositionNames, compositionTypes, cssVarPrefix, cssVariableMatchRgx, digitWithExponentRgx, doc, emptyArray, emptyString, hexTestRgx, isBrowser, isDomSymbol, isSvgSymbol, lookupsOwnerSymbol, lowerCaseRgx, maxFps, maxValue, minValue, noOriginalValueSymbol, noop, noopModifier, overrideTypes, proxyTargetSymbol, relativeValuesExecRgx, replaceLookupsSymbol, shortTransforms, tickModes, transformsFragmentStrings, transformsSymbol, tweenTypes, unitsExecRgx, validRgbHslRgx, validTransforms, valueTypes, win };
+export { K, colorFunctionExecRgx, compositionNames, compositionTypes, cssVarPrefix, cssVariableMatchRgx, digitWithExponentRgx, doc, emptyArray, emptyString, hexTestRgx, isBrowser, isDomSymbol, isSvgSymbol, keywordTestRgx, lookupsOwnerSymbol, lowerCaseRgx, maxFps, maxValue, minValue, noOriginalValueSymbol, noop, noopModifier, overrideTypes, proxyTargetSymbol, relativeValuesExecRgx, replaceLookupsSymbol, shortTransforms, tickModes, timeTolerance, transformsFragmentStrings, transformsSymbol, tweenTypes, unitsExecRgx, validRgbHslRgx, validTransforms, valueTypes, win };

@@ -449,6 +449,40 @@ suite('Utils', () => {
     [first, second, third, fourth].forEach(element => element.remove());
   });
 
+  test('Updates the total duration of a looped timeline after a removal', () => {
+    const [ a, b ] = [{ x: 0 }, { x: 0 }];
+    const tl = createTimeline({ loop: 1, autoplay: false })
+    .add(a, { x: 100, duration: 1000 })
+    .add(b, { x: 100, duration: 1000 });
+    utils.remove(b, tl);
+    expect(tl.iterationDuration).to.equal(1000);
+    // The total duration stayed at 4000, so a seek to 2000 stopped in the middle of the second loop.
+    expect(tl.duration).to.equal(2000);
+  });
+
+  test('Updates the duration of a timeline after a removal', () => {
+    const [ a, b ] = [{ x: 0 }, { x: 0 }];
+    let completes = 0;
+    const tl = createTimeline({ autoplay: false, onComplete: () => completes++ })
+    .add(a, { x: 100, duration: 1000 })
+    .add(b, { x: 100, duration: 1000 });
+    utils.remove(b, tl);
+    tl.seek(1000);
+    expect(tl.duration).to.equal(1000);
+    expect(tl.completed).to.equal(true);
+    expect(completes).to.equal(1);
+  });
+
+  test('Keeps the duration of a call child after a removal', () => {
+    const [ a, b ] = [{ x: 0 }, { x: 0 }];
+    const tl = createTimeline({ autoplay: false })
+    .add(a, { x: 100, duration: 1000 })
+    .add(b, { x: 100, duration: 1000 })
+    .call(() => {}, 1500);
+    utils.remove(b, tl);
+    expect(tl.duration).to.equal(1500);
+  });
+
   test('utils.remove(target)', () => {
     const [ $target ] = utils.$('#target-id');
     const animation1 = animate($target, { x: 100, y: 100 });
@@ -669,6 +703,17 @@ suite('Utils', () => {
     expect(utils.round(1.5, 0)).to.equal(2);
     expect(utils.round(1.2345e-22, 24)).to.equal(1.23e-22);
     expect(utils.round(1.2, .5)).to.equal(4 / Math.sqrt(10));
+  });
+
+  test('Keeps the other transforms of a target updating after removing one of them from an animation with several targets', () => {
+    const [$first, $second] = utils.$('.target-class');
+    const animation = animate([$first, $second], { x: 100, y: 100, duration: 100, ease: 'linear', autoplay: false });
+    utils.remove($first, animation, 'y');
+    animation.seek(50);
+    expect(utils.get($first, 'x', false)).to.equal(50);
+    expect(utils.get($first, 'y', false)).to.equal(0);
+    expect(utils.get($second, 'y', false)).to.equal(50);
+    animation.revert();
   });
 
 });

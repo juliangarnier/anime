@@ -1,15 +1,16 @@
 /**
  * Anime.js - core - ESM
- * @version v5.0.0-beta.3
+ * @version v5.0.0-beta.4
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
-import { valueTypes, tweenTypes, isDomSymbol, isSvgSymbol, validTransforms, shortTransforms, cssVarPrefix, unitsExecRgx, digitWithExponentRgx, cssVariableMatchRgx, emptyString, proxyTargetSymbol } from './consts.js';
+import { valueTypes, tweenTypes, isDomSymbol, isSvgSymbol, validTransforms, shortTransforms, cssVarPrefix, unitsExecRgx, digitWithExponentRgx, noOriginalValueSymbol, cssVariableMatchRgx, emptyString, keywordTestRgx, proxyTargetSymbol } from './consts.js';
 import { isUnd, isValidSVGAttribute, stringStartsWith, isFnc, isStr, isCol, round, lerp, cloneArray } from './helpers.js';
 import { parseInlineTransforms } from './transforms.js';
 import { resolveAdapterEntry } from '../adapters/registry.js';
 import { convertColorStringValuesToRgbaArray } from './colors.js';
+import { convertValueUnit } from './units.js';
 
 /**
 * @import {
@@ -127,7 +128,8 @@ const getCSSValue = (target, propName, inlineValueStore) => {
   if (inlineStyles && inlineValueStore) {
     inlineValueStore.value = inlineStyles;
   }
-  const value = inlineStyles || getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
+  // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
+  const value = inlineStyles && (inlineStyles === 'auto' || !keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
   return value === 'auto' ? '0' : value;
 };
 
@@ -139,6 +141,8 @@ const getCSSValue = (target, propName, inlineValueStore) => {
  * @return {String|Number}
  */
 const getOriginalAnimatableValue = (target, propName, tweenType, inlineValueStore) => {
+  // Clear the store first so its value is the inline value of this read, or none.
+  if (inlineValueStore) inlineValueStore.value = noOriginalValueSymbol;
   const type = !isUnd(tweenType) ? tweenType : getTweenType(target, propName);
   const adapterProp = resolveAdapterEntry(target, propName);
   if (adapterProp) {
@@ -231,6 +235,18 @@ const decomposeRawValue = rawValue => {
 };
 
 /**
+ * Reads the start value of a tween again, for a refresh or for a timeline that composes the tween again.
+ * @param {Tween} tween
+ * @param {String|Number} value
+ */
+const setFromValue = (tween, value) => {
+  const { t, n, u, d } = decomposeRawValue(value);
+  // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
+  if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(d[i]) ? 0 : d[i]);
+  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
+};
+
+/**
  * @param  {Tween} tween
  * @return {TweenDecomposedValue}
  */
@@ -273,4 +289,4 @@ const composeComplexValue = (tween, progress, precision, stringify = true) => {
   return v;
 };
 
-export { composeComplexValue, decomposeRawValue, decomposeTweenValue, decomposedOriginalValue, getFunctionValue, getOriginalAnimatableValue, getRelativeValue, getTweenType, getValueResolver, setValue };
+export { composeComplexValue, decomposeRawValue, decomposeTweenValue, decomposedOriginalValue, getFunctionValue, getOriginalAnimatableValue, getRelativeValue, getTweenType, getValueResolver, setFromValue, setValue };

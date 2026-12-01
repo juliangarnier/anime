@@ -159,7 +159,7 @@ export type Tween = {
     _startTime: number;
     _changeDuration: number;
     _tweenType: tweenTypes;
-    _setter: ((target: Target, value: number, tween: Tween) => void) | null;
+    _setter: ((target: Target, value: number, tween: Tween, muteCallbacks: number) => void) | null;
     _valueType: valueTypes;
     _composition: number;
     _isOverridden: number;
