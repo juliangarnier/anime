@@ -1,4 +1,4 @@
-import { animate, createTimer, utils } from '../../dist/modules/index.js';
+import { animate, createTimer, utils } from 'animejs';
 
 const $animationWrapper = /** @type {HTMLElement} */ (document.querySelector('#animation-wrapper'));
 const $circle = /** @type {HTMLElement} */ (document.querySelector('#circle'));
@@ -8,6 +8,7 @@ const baseRadius = $circle.offsetWidth / 1.85;
 const activeRadius = $circle.offsetWidth / .75;
 const pointer = {x: 0, y: 0, isDown: false, radius: baseRadius};
 const radiusTimeOut = createTimer({
+  id: 'Fireflies radius timeout',
   duration: 150,
   onComplete: () => pointer.radius = baseRadius
 });
@@ -36,17 +37,17 @@ document.addEventListener('mousemove', e => {
   pointer.y = e.pageY - viewport.h;
   pointer.radius = (pointer.isDown ? activeRadius : baseRadius * 1.25);
   radiusTimeOut.restart();
-  utils.set($circle, { translateX: pointer.x, translateY: pointer.y });
+  utils.set($circle, { id: 'Fireflies circle follow', translateX: pointer.x, translateY: pointer.y });
 });
 
 document.addEventListener('mousedown', e => {
   pointer.isDown = true;
-  animate($circle, { scale: .5, opacity: 1, filter: 'saturate(1.25)' });
+  animate($circle, { id: 'Fireflies circle press', scale: .5, opacity: 1, filter: 'saturate(1.25)' });
 });
 
 document.addEventListener('mouseup', e => {
   pointer.isDown = false;
-  animate($circle, { scale: 1, opacity: .3, filter: 'saturate(1)' });
+  animate($circle, { id: 'Fireflies circle release', scale: 1, opacity: .3, filter: 'saturate(1)' });
 });
 
 const colors = ['red-1', 'corail-1', 'orange-1'];

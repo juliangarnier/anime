@@ -3,7 +3,7 @@ import {
   animate,
   onScroll,
   stagger,
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 const $logs = utils.$('.log');
 
@@ -27,7 +27,7 @@ animate('#section-01 .card', {
   autoplay: onScroll({
     enter: 'max-=100 top',
     leave: 'min+=100 bottom',
-    sync: .5,
+    sync: .52,
     debug: true,
     onEnter: () => log($logs[0], 'onEnter'),
     onLeave: () => log($logs[0], 'onLeave'),

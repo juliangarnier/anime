@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Layout tests / Stretched images / anime.js</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <link href="../../assets/css/styles.css" rel="stylesheet">
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      padding: 4rem 1rem;
+      min-height: 100lvh;
+      gap: 2rem;
+    }
+    #controls {
+      display: flex;
+      gap: .5ch;
+    }
+    #controls button {
+      width: 3rem;
+      height: 4ch;
+      background-color: var(--bg-4);
+      color: var(--fg-1);
+    }
+    #controls button.is-active {
+      background-color: var(--fg-1);
+      color: var(--bg-3);
+    }
+    .photos {
+      --cols: 4;
+      display: grid;
+      grid-template-columns: repeat(var(--cols), 1fr);
+      grid-auto-rows: 8rem;
+      gap: 1rem;
+      width: 100%;
+      max-width: 48rem;
+    }
+    /* The rows keep their height while the columns change width, so each image stretches to a new aspect ratio */
+    .photo {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: fill;
+    }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <button data-cols="2">2</button>
+    <button data-cols="3">3</button>
+    <button data-cols="4" class="is-active">4</button>
+    <button data-cols="6">6</button>
+  </div>
+  <div class="photos" id="photos"></div>
+  <script type="module" src="./index.js"></script>
+</body>
+</html>

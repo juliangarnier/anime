@@ -1,15 +1,15 @@
 /**
  * Anime.js - waapi - ESM
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
-import { isNil, isUnd, stringStartsWith, isKey, isObj, isArr, isStr, toLowerCase, round, isFnc, isNum } from '../core/helpers.js';
+import { isNil, isUnd, stringStartsWith, toMs, isKey, isObj, isArr, isStr, fromMs, toLowerCase, getCompletionThen, round, isFnc, isNum } from '../core/helpers.js';
 import { scope, globals } from '../core/globals.js';
 import { registerTargets } from '../core/targets.js';
 import { setValue, getFunctionValue } from '../core/values.js';
-import { isBrowser, validTransforms, K, noop, transformsSymbol, shortTransforms, transformsFragmentStrings, emptyString } from '../core/consts.js';
+import { isBrowser, validTransforms, noop, transformsSymbol, shortTransforms, transformsFragmentStrings, emptyString } from '../core/consts.js';
 import { none } from '../easings/none.js';
 import { parseEaseString } from '../easings/eases/parser.js';
 import { addWAAPIAnimation } from './composition.js';
@@ -53,17 +53,17 @@ const easingToLinear = (fn, samples = 100) => {
   return `linear(${points.join(', ')})`;
 };
 
-const WAAPIEasesLookups = {};
+/** @type {Record<String, String>} */
+const WAAPIEasesLookups = Object.create(null);
 
 /**
  * @param  {EasingParam} ease
  * @return {String}
  */
 const parseWAAPIEasing = (ease) => {
-  let parsedEase = WAAPIEasesLookups[ease];
-  if (parsedEase) return parsedEase;
-  parsedEase = 'linear';
+  let parsedEase = 'linear';
   if (isStr(ease)) {
+    if (WAAPIEasesLookups[ease]) return WAAPIEasesLookups[ease];
     if (
       stringStartsWith(ease, 'linear') ||
       stringStartsWith(ease, 'cubic-') ||
@@ -75,7 +75,7 @@ const parseWAAPIEasing = (ease) => {
       parsedEase = toLowerCase(ease);
     } else {
       const parsed = parseEaseString(ease);
-      if (isFnc(parsed)) parsedEase = parsed === none ? 'linear' : easingToLinear(parsed);
+      parsedEase = parsed === none ? 'linear' : easingToLinear(parsed);
     }
     // Only cache string based easing name, otherwise function arguments get lost
     WAAPIEasesLookups[ease] = parsedEase;
@@ -119,7 +119,7 @@ let transformsPropertiesRegistered = null;
  */
 const normalizeTweenValue = (propName, value, $el, i, parsedTargets) => {
   // Do not try to compute strings with getFunctionValue otherwise it will convert CSS variables
-  let v = isStr(value) ? value : getFunctionValue(/** @type {any} */(value), $el, i, parsedTargets, null, null);
+  let v = isStr(value) ? value : getFunctionValue(/** @type {any} */(value), $el, i, parsedTargets, null);
   if (!isNum(v)) return v;
   if (commonDefaultPXProperties.includes(propName) || stringStartsWith(propName, 'translate')) return `${v}px`;
   if (stringStartsWith(propName, 'rotate') || stringStartsWith(propName, 'skew')) return `${v}deg`;
@@ -197,7 +197,6 @@ class WAAPIAnimation {
     const direction = alternate ? reversed ? 'alternate-reverse' : 'alternate' : reversed ? 'reverse' : 'normal';
     /** @type {FillMode} */
     const fill = 'both'; // We use 'both' here because the animation can be reversed during playback
-    const timeScale = (globals.timeScale === 1 ? 1 : K);
 
     /** @type {DOMTargetsArray}] */
     this.targets = parsedTargets;
@@ -208,7 +207,7 @@ class WAAPIAnimation {
     /** @type {Callback<this>} */
     this.onComplete = params.onComplete || /** @type {Callback<WAAPIAnimation>} */(/** @type {unknown} */(globals.defaults.onComplete));
     /** @type {Number} */
-    this.duration = 0;
+    this._duration = 0;
     /** @type {Boolean} */
     this.muteCallbacks = false;
     /** @type {Boolean} */
@@ -239,7 +238,7 @@ class WAAPIAnimation {
 
       const easeToParse = setValue(params.ease, globals.defaults.ease);
 
-      const easeFunctionResult = getFunctionValue(easeToParse, $el, i, parsedTargets, null, null);
+      const easeFunctionResult = getFunctionValue(easeToParse, $el, i, parsedTargets, null);
       const keyEasing = isFnc(easeFunctionResult) || isStr(easeFunctionResult) ? easeFunctionResult : easeToParse;
 
       const spring = /** @type {Spring} */(easeToParse).ease && easeToParse;
@@ -247,9 +246,9 @@ class WAAPIAnimation {
       const easing = parseWAAPIEasing(keyEasing);
 
       /** @type {Number} */
-      const duration = (spring ? /** @type {Spring} */(spring).settlingDuration : getFunctionValue(setValue(params.duration, globals.defaults.duration), $el, i, parsedTargets, null, null)) * timeScale;
+      const duration = spring ? /** @type {Spring} */(spring)._settlingDuration : toMs(getFunctionValue(setValue(params.duration, globals.defaults.duration), $el, i, parsedTargets, null));
       /** @type {Number} */
-      const delay = getFunctionValue(setValue(params.delay, globals.defaults.delay), $el, i, parsedTargets, null, null) * timeScale;
+      const delay = toMs(getFunctionValue(setValue(params.delay, globals.defaults.delay), $el, i, parsedTargets, null));
       /** @type {CompositeOperation} */
       const composite = /** @type {CompositeOperation} */(setValue(params.composition, 'replace'));
 
@@ -275,9 +274,9 @@ class WAAPIAnimation {
           const to = /** @type {WAAPITweenOptions} */(tweenOptions).to;
           const from = /** @type {WAAPITweenOptions} */(tweenOptions).from;
           /** @type {Number} */
-          tweenParams.duration = (tweenOptionsSpring ? /** @type {Spring} */(tweenOptionsSpring).settlingDuration : getFunctionValue(setValue(tweenOptions.duration, duration), $el, i, parsedTargets, null, null)) * timeScale;
+          tweenParams.duration = tweenOptionsSpring ? /** @type {Spring} */(tweenOptionsSpring)._settlingDuration : isUnd(tweenOptions.duration) ? duration : toMs(getFunctionValue(tweenOptions.duration, $el, i, parsedTargets, null));
           /** @type {Number} */
-          tweenParams.delay = getFunctionValue(setValue(tweenOptions.delay, delay), $el, i, parsedTargets, null, null) * timeScale;
+          tweenParams.delay = isUnd(tweenOptions.delay) ? delay : toMs(getFunctionValue(tweenOptions.delay, $el, i, parsedTargets, null));
           /** @type {CompositeOperation} */
           tweenParams.composite = /** @type {CompositeOperation} */(setValue(tweenOptions.composition, composite));
           /** @type {String} */
@@ -350,21 +349,37 @@ class WAAPIAnimation {
     this.forEach(anim => anim.playbackRate = speed);
   }
 
+  get duration() {
+    return fromMs(this._duration);
+  }
+
   get currentTime() {
     const controlAnimation = this.controlAnimation;
-    const timeScale = globals.timeScale;
-    return this.completed ? this.duration : controlAnimation ? +controlAnimation.currentTime * (timeScale === 1 ? 1 : timeScale) : 0;
+    if (this.completed) return controlAnimation && controlAnimation.playbackRate < 0 ? 0 : this.duration;
+    return controlAnimation ? fromMs(+controlAnimation.currentTime) : 0;
   }
 
   set currentTime(time) {
-    const t = time * (globals.timeScale === 1 ? 1 : K);
+    const t = toMs(time);
+    const mutedBoundary = !this.persist && this.muteCallbacks && (t <= 0 || t >= this._duration);
     this.forEach(anim => {
-      // Make sure the animation playState is not 'paused' in order to properly trigger an onfinish callback.
-      // The "paused" play state supersedes the "finished" play state; if the animation is both paused and finished, the "paused" state is the one that will be reported.
-      // https://developer.mozilla.org/en-US/docs/Web/API/Animation/finish_event
-      // This is not needed for persisting animations since they never finish.
-      if (!this.persist && t >= this.duration) anim.play();
+      // Pause before the seek so no finish event fires and a pending reverse applies on assignment.
+      if (mutedBoundary) {
+        anim.pause();
+      } else if (!this.persist && (t >= this._duration || anim.playbackRate < 0 && t <= 0)) {
+        // Paused native animations do not emit finish events, even at the end.
+        anim.play();
+      }
       anim.currentTime = t;
+      if (mutedBoundary) {
+        if (anim.playbackRate < 0 ? t <= 0 : t >= this._duration) {
+          this.completed = this.paused = true;
+        } else if (!this.paused) {
+          anim.play();
+          // Restore the requested time, play can rewind a negative time.
+          anim.currentTime = t;
+        }
+      }
     });
   }
 
@@ -373,12 +388,13 @@ class WAAPIAnimation {
   }
 
   set progress(progress) {
-    this.forEach(anim => anim.currentTime = progress * this.duration || 0);
+    this.forEach(anim => anim.currentTime = progress * this._duration || 0);
   }
 
   resume() {
     if (!this.paused) return this;
     this.paused = false;
+    this.completed = false;
     // TODO: Store the current time, and seek back to the last position
     return this.forEach('play');
   }
@@ -411,7 +427,7 @@ class WAAPIAnimation {
   * @param {Boolean} muteCallbacks
   */
   seek(time, muteCallbacks = false) {
-    if (muteCallbacks) this.muteCallbacks = true;
+    this.muteCallbacks = muteCallbacks;
     if (time < this.duration) this.completed = false;
     this.currentTime = time;
     this.muteCallbacks = false;
@@ -436,11 +452,6 @@ class WAAPIAnimation {
     this.muteCallbacks = true; // This prevents triggering the onComplete callback and resolving the Promise
     this.commitStyles().forEach('cancel');
     this.animations.length = 0; // Needed to release all animations from memory
-    requestAnimationFrame(() => {
-      this.targets.forEach(($el) => { // Needed to avoid unecessary inline transorms
-        if ($el.style.transform === 'none') $el.style.removeProperty('transform');
-      });
-    });
     return this;
   }
 
@@ -467,27 +478,10 @@ class WAAPIAnimation {
     return this;
   }
 
-  /**
-   * @typedef {this & {then: null}} ResolvedWAAPIAnimation
-   */
-
-  /**
-   * @param  {Callback<ResolvedWAAPIAnimation>} [callback]
-   * @return Promise<this>
-   */
-  then(callback = noop) {
-    const then = this.then;
-    const onResolve = () => {
-      this.then = null;
-      callback(/** @type {ResolvedWAAPIAnimation} */(this));
-      this.then = then;
-      this._resolve = noop;
-    };
-    return new Promise(r => {
-      this._resolve = () => r(onResolve());
-      if (this.completed) this._resolve();
-      return this;
-    });
+  // Define then as a getter so getCompletionThen can hide it during resolution without a field on each WAAPIAnimation.
+  /** @return {<T = Omit<this, 'then'>>(callback?: (this: void, self: Omit<this, 'then'>) => T) => Promise<Awaited<T>>} */
+  get then() {
+    return /** @type {any} */(getCompletionThen(this));
   }
 }
 

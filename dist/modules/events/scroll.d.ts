@@ -108,12 +108,23 @@ export class ScrollObserver {
     get progress(): number;
     refresh(): this;
     removeDebug(): this;
-    debug(): void;
+    /**
+     * Rebuilds the debug overlay. Pass the previous observer to reuse its overlay element.
+     * @param {ScrollObserver} [previous]
+     * @return {this}
+     */
+    refreshDebug(previous?: ScrollObserver): this;
+    /** @return {this} */
+    debug(): this;
     updateBounds(): void;
     handleScroll(): void;
     revert(): this;
 }
-export function onScroll(parameters?: ScrollObserverParams): ScrollObserver;
+/**
+ * Creates a scroll observer, linking a scroll position to an animation's playback.
+ * @type {typeof onScrollFactory}
+ */
+export const onScroll: typeof onScrollFactory;
 declare class ScrollContainer {
     /**
      * @param {HTMLElement} $el
@@ -147,6 +158,10 @@ declare class ScrollContainer {
     prevScrollX: number;
     /** @type {Number} */
     prevScrollY: number;
+    /** @type {Number} */
+    prevScrollTime: number;
+    /** @type {Number} */
+    scrollDeltaTime: number;
     /** @type {Number} */
     scrollWidth: number;
     /** @type {Number} */
@@ -191,5 +206,10 @@ import type { EasingFunction } from '../types/index.js';
 import type { Callback } from '../types/index.js';
 import type { JSAnimation } from '../animation/animation.js';
 import type { ScrollObserverParams } from '../types/index.js';
+/**
+ * @param {ScrollObserverParams} [parameters={}]
+ * @return {ScrollObserver}
+ */
+declare function onScrollFactory(parameters?: ScrollObserverParams): ScrollObserver;
 import { Timer } from '../timer/timer.js';
 export {};

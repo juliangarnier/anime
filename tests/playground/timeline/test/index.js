@@ -1,4 +1,4 @@
-import { createTimeline, stagger } from '../../../../dist/modules/index.js';
+import { createTimeline, stagger } from 'animejs';
 // import { inspect } from '../../../lib/gui/index.js';
 
 const duration = 1000;

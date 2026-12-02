@@ -3,7 +3,7 @@ import {
   onScroll,
   createTimeline,
   animate,
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 const tl = createTimeline({
   autoplay: onScroll({

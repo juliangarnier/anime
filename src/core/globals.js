@@ -22,17 +22,17 @@ import {
 
 /**
  * @typedef {Object} EditorGlobals
- * @property {boolean} showPanel
  * @property {Function} addAnimation
- * @property {Function} addSet
+ * @property {Function|null} addSet
  * @property {Function} addTimeline
  * @property {Function} addTimelineChild
  * @property {Function} addTimelineLabel
  * @property {Function} addTimelineCall
  * @property {Function} addTimelineSync
- * @property {Function} resolveStagger
- * @property {Object|null} _head
- * @property {Object|null} _tail
+ * @property {Function|null} addTimelineTimer
+ * @property {Function} addLayout
+ * @property {Function} addLayoutTransition
+ * @property {Function} createTweak
  */
 
 /** @type {DefaultsParams} */
@@ -46,6 +46,7 @@ export const defaults = {
   reversed: false,
   alternate: false,
   autoplay: true,
+  muted: false,
   persist: false,
   duration: K,
   delay: 0,
@@ -74,7 +75,7 @@ export const globals = {
   defaults,
   /** @type {Number} */
   precision: 4,
-  /** @type {Number} equals 1 in ms mode, 0.001 in s mode */
+  /** @type {Number} equals 1 in ms mode, 1000 in s mode */
   timeScale: 1,
   /** @type {Number} */
   tickThreshold: 200,
@@ -82,7 +83,27 @@ export const globals = {
   editor: null,
 }
 
-export const globalVersions = { version: '__packageVersion__', engine: null };
+/**
+ * Wraps a factory so the editor can turn its result into an editable tweak when one is active, and
+ * returns the result untouched otherwise. Used by the eases registry, stagger and random.
+ *
+ * @param {String} type The tweak type, for example Ease or Stagger.
+ * @param {String} name The registry key the editor serializes back to a call.
+ * @param {Function} fn The factory whose result is the live anime value.
+ * @return {Function} A function with the same call signature as fn.
+ */
+export const makeTweakable = (type, name, fn) => function() {
+  const result = fn.apply(null, arguments);
+  const editor = globals.editor;
+  // Build the args array only for the editor, the no editor path stays allocation free.
+  return editor ? editor.createTweak(result, type, name, Array.prototype.slice.call(arguments)) : result;
+}
+
+// The build writes the package version in place of the placeholder, the type stays a string.
+/** @type {string} */
+export const version = '__packageVersion__';
+
+export const globalVersions = { version, engine: null };
 
 if (isBrowser) {
   if (!win.AnimeJS) win.AnimeJS = [];

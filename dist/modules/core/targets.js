@@ -1,16 +1,18 @@
 /**
  * Anime.js - core - ESM
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
 import { scope } from './globals.js';
-import { isRegisteredTargetSymbol, isDomSymbol, isSvgSymbol, transformsSymbol, isBrowser } from './consts.js';
-import { isSvg, isNil, isArr, isStr } from './helpers.js';
+import { replaceLookupsSymbol, lookupsOwnerSymbol, isDomSymbol, isSvgSymbol, transformsSymbol, isBrowser } from './consts.js';
+import { isNil, isArr, isSvg, isStr } from './helpers.js';
 
 /**
 * @import {
+*   Target,
+*   TargetSelector,
 *   DOMTarget,
 *   DOMTargetsParam,
 *   JSTargetsArray,
@@ -18,8 +20,33 @@ import { isSvg, isNil, isArr, isStr } from './helpers.js';
 *   JSTargetsParam,
 *   TargetsArray,
 *   DOMTargetsArray,
+*   TweenLookups,
 * } from '../types/index.js'
 */
+
+// Hold lookups for proxies that return new lookups per read and for copies that forward to a target.
+// A WeakMap for all targets slowed setup and render, so only those keep their lookups here.
+/** @type {WeakMap<Target, TweenLookups>} */
+const proxyLookups = new WeakMap();
+
+/**
+ * @param  {Target} target
+ * @return {TweenLookups}
+ */
+const getReplaceLookups = target => {
+  const lookups = target[replaceLookupsSymbol];
+  // A spread, Object.assign, or prototype copy carries the lookups or proxy marker of its source.
+  // The owner and WeakMap checks cost less setup time than a non-enumerable defineProperty.
+  if (lookups !== true && lookups[lookupsOwnerSymbol] === target) return lookups;
+  // Copies and proxies never write the slot, a forwarding proxy would replace the lookups of its target.
+  // Each keeps its own apart, as 4.5 kept every object apart.
+  let own = proxyLookups.get(target);
+  if (!own) proxyLookups.set(target, own = Object.create(null));
+  return own;
+};
+
+// Promote to a Set at 128 items, the linear scan benchmarks faster than Set lookups below that.
+const dedupeSetThreshold = 128;
 
 /**
  * @param  {DOMTargetsParam|TargetsParam} v
@@ -49,41 +76,21 @@ function parseTargets(targets) {
   if (isNil(targets)) return /** @type {TargetsArray} */([]);
   if (!isBrowser) return /** @type {JSTargetsArray} */(isArr(targets) && targets.flat(Infinity) || [targets]);
   if (isArr(targets)) {
-    const flattened = targets.flat(Infinity);
+    const flattened = /** @type {TargetSelector[]} */(targets.flat(Infinity));
     /** @type {TargetsArray} */
     const parsed = [];
+    // Dedupe by identity, promote to a Set past dedupeSetThreshold so large lists stay linear.
+    /** @type {Set<Target>|null} */
+    let seen = null;
     for (let i = 0, l = flattened.length; i < l; i++) {
       const item = flattened[i];
-      if (!isNil(item)) {
-        const nodeList = getNodeList(item);
-        if (nodeList) {
-          for (let j = 0, jl = nodeList.length; j < jl; j++) {
-            const subItem = nodeList[j];
-            if (!isNil(subItem)) {
-              let isDuplicate = false;
-              for (let k = 0, kl = parsed.length; k < kl; k++) {
-                if (parsed[k] === subItem) {
-                  isDuplicate = true;
-                  break;
-                }
-              }
-              if (!isDuplicate) {
-                parsed.push(subItem);
-              }
-            }
-          }
-        } else {
-          let isDuplicate = false;
-          for (let j = 0, jl = parsed.length; j < jl; j++) {
-            if (parsed[j] === item) {
-              isDuplicate = true;
-              break;
-            }
-          }
-          if (!isDuplicate) {
-            parsed.push(item);
-          }
-        }
+      const nodeList = getNodeList(item);
+      for (let j = 0, jl = nodeList ? nodeList.length : 1; j < jl; j++) {
+        const target = /** @type {Target} */(nodeList ? nodeList[j] : item);
+        if (isNil(target) || (seen ? seen.has(target) : parsed.includes(target))) continue;
+        parsed.push(target);
+        if (seen) seen.add(target);
+        else if (parsed.length > dedupeSetThreshold) seen = new Set(parsed);
       }
     }
     return parsed;
@@ -110,11 +117,18 @@ function parseTargets(targets) {
  */
 function registerTargets(targets) {
   const parsedTargetsArray = parseTargets(targets);
-  const parsedTargetsLength = parsedTargetsArray.length;
-  for (let i = 0; i < parsedTargetsLength; i++) {
+  for (let i = 0, l = parsedTargetsArray.length; i < l; i++) {
     const target = parsedTargetsArray[i];
-    if (!target[isRegisteredTargetSymbol]) {
-      target[isRegisteredTargetSymbol] = true;
+    if (!target[replaceLookupsSymbol]) {
+      // Create lookups without a prototype so a property name like toString reads no inherited value.
+      /** @type {TweenLookups} */
+      const lookups = Object.create(null);
+      lookups[lookupsOwnerSymbol] = target;
+      target[replaceLookupsSymbol] = lookups;
+      if (target[replaceLookupsSymbol] !== lookups) {
+        target[replaceLookupsSymbol] = true;
+        proxyLookups.set(target, lookups);
+      }
       const isSvgType = isSvg(target);
       const isDom = /** @type {DOMTarget} */(target).nodeType || isSvgType;
       if (isDom) {
@@ -127,4 +141,4 @@ function registerTargets(targets) {
   return parsedTargetsArray;
 }
 
-export { getNodeList, parseTargets, registerTargets };
+export { getNodeList, getReplaceLookups, parseTargets, registerTargets };

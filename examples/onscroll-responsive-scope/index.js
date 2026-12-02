@@ -3,7 +3,7 @@ import {
   onScroll,
   stagger,
   createScope,
-} from '../../dist/modules/index.js';
+} from 'animejs';
 
 createScope({
   mediaQueries: { landscape: '(orientation: landscape)' },
@@ -14,6 +14,7 @@ createScope({
 
   if (scope.matches.landscape) {
     cardsAnimation = animate('.card', {
+      id: 'Responsive cards landscape',
       transformOrigin: '50% 150%',
       y: {
         from: stagger(['-40vh','40vh'], {from: 'center'}),
@@ -29,6 +30,7 @@ createScope({
     });
   } else {
     cardsAnimation = animate('.card', {
+      id: 'Responsive cards portrait',
       y: ['150vh', stagger(['20%', '-20%'])],
       rotate: {
         from: (_, i) => i % 2 ? '-20deg' : '20deg',
@@ -43,7 +45,7 @@ createScope({
     enter: 'top',
     leave: 'bottom',
     // debug: true,
-    sync: .1
+    sync: .27
   }).link(cardsAnimation)
 
 });

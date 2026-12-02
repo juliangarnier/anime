@@ -2,7 +2,7 @@ import {
   createTimer,
   createDraggable,
   utils,
-} from '../../dist/modules/index.js';
+} from 'animejs';
 
 const carousel = {
   totalWidth: 0,
@@ -48,6 +48,7 @@ const draggable = createDraggable($carousel, {
 
 // Debouncing wheel delta calculation prevent false positives for the carousel.wheeling flag
 const wheelTimer = createTimer({
+  id: 'Carousel wheel debounce',
   frameRate: 30,
   duration: 100,
   autoplay: false,
@@ -61,6 +62,7 @@ const wheelTimer = createTimer({
 });
 
 const wheelVelocityTimer = createTimer({
+  id: 'Carousel wheel velocity',
   duration: 500,
   autoplay: false,
   onUpdate: () => {

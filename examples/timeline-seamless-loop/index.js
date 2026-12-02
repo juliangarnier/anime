@@ -1,4 +1,4 @@
-import { createTimeline, utils, stagger } from '../../dist/modules/index.js';
+import { createTimeline, utils, stagger } from 'animejs';
 
 const wrapperEl = document.querySelector('#test-wrapper');
 const numberOfEls = 500;
@@ -41,6 +41,7 @@ els.forEach((el, i) => {
 });
 
 const tl = createTimeline({
+  id: 'Seamless ring loop',
   defaults: {
     ease: 'inOut(2)',
     loopDelay: loopDuration - animDuration,
@@ -48,12 +49,14 @@ const tl = createTimeline({
   },
 })
 .add(wrapperEl, {
+  id: 'Seamless ring spin',
   // rotate: -360,
   loop: true,
   duration: 24000,
   ease: 'linear',
 })
 .add(els, {
+  id: 'Seamless ring dots wave',
   backgroundColor: [
     { to: (_, i) => `hsl(${hues[i]},${40 + 20 * strengths[i]}%,${60 + 20 * strengths[i]}%)` },
     { to: (_, i) => `hsl(${hues[i]},40%,60%)` },
@@ -77,4 +80,4 @@ const tl = createTimeline({
   loop: -1,
 }, stagger(delay, { start: 0 }));
 
-tl.seek(0);
+tl.init();

@@ -1,4 +1,4 @@
-import { animate, createTimer, createTimeline, eases, stagger, utils } from '../../../../dist/modules/index.js';
+import { animate, createTimer, createTimeline, eases, stagger, utils } from 'animejs';
 
 // import { inspect } from '../../../lib/gui/index.js';
 

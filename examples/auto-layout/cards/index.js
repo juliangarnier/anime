@@ -1,4 +1,4 @@
-import { createLayout, utils, stagger } from '../../../dist/modules/index.js';
+import { createLayout, utils, stagger } from 'animejs';
 
 const $cards = /** @type {HTMLElement} */(document.getElementById('cards'));
 const $buttons = utils.$('.controls fieldset button');
@@ -25,6 +25,7 @@ for (let i = 1; i <= 12; i++) {
 }
 
 const layout = createLayout($cards, {
+  id: 'Photo cards layout',
   duration: 750,
   ease: 'inOutExpo',
 });
@@ -44,6 +45,7 @@ $buttons.forEach($btn => {
       $cards.classList.remove(...views);
       $cards.classList.add(views[newView]);
     }, {
+      id: 'Photo cards view switch',
       delay: stagger([0, 500], { reversed }),
     });
   };

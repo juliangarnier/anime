@@ -14,27 +14,26 @@ const convertedValuesCache = {};
 /**
 * @import {
 *   DOMTarget,
-*   TweenDecomposedValue,
 * } from '../types/index.js'
 */
 
 /**
  * @param  {DOMTarget} el
- * @param  {TweenDecomposedValue} decomposedValue
+ * @param  {Number} currentNumber
+ * @param  {String} currentUnit
  * @param  {String} unit
+ * @param  {valueTypes} type
  * @param  {Boolean} [force]
- * @return {TweenDecomposedValue}
+ * @return {Number}
  */
-export const convertValueUnit = (el, decomposedValue, unit, force = false) => {
-  const currentUnit = decomposedValue.u;
-  const currentNumber = decomposedValue.n;
-  if (decomposedValue.t === valueTypes.UNIT && currentUnit === unit) { // TODO: Check if checking against the same unit string is necessary
-    return decomposedValue;
+export const convertValueUnit = (el, currentNumber, currentUnit, unit, type, force = false) => {
+  if (type === valueTypes.UNIT && currentUnit === unit) { // TODO: Check if checking against the same unit string is necessary
+    return currentNumber;
   }
   const cachedKey = currentNumber + currentUnit + unit;
   const cached = convertedValuesCache[cachedKey];
   if (!isUnd(cached) && !force) {
-    decomposedValue.n = cached;
+    return cached;
   } else {
     let convertedValue;
     if (currentUnit in angleUnitsMap) {
@@ -46,6 +45,8 @@ export const convertValueUnit = (el, decomposedValue, unit, force = false) => {
       const parentEl = (parentNode && (parentNode !== doc)) ? parentNode : doc.body;
       parentEl.appendChild(tempEl);
       const elStyle = tempEl.style;
+      // Measure the unit alone: the display, padding, border, size limits and flex sizing of the element would change the width
+      elStyle.cssText += 'display:block;padding:0;border:0;min-width:0;max-width:none;flex:none;';
       elStyle.width = baseline + currentUnit;
       const currentUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
       elStyle.width = baseline + unit;
@@ -54,10 +55,7 @@ export const convertValueUnit = (el, decomposedValue, unit, force = false) => {
       parentEl.removeChild(tempEl);
       convertedValue = factor * currentNumber;
     }
-    decomposedValue.n = convertedValue;
     convertedValuesCache[cachedKey] = convertedValue;
+    return convertedValue;
   }
-  decomposedValue.t === valueTypes.UNIT;
-  decomposedValue.u = unit;
-  return decomposedValue;
 }

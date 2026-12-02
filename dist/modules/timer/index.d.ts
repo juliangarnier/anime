@@ -1,1 +1,1 @@
-export * from "./timer.js";
+export { Timer, createTimer } from "./timer.js";

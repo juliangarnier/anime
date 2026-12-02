@@ -3,7 +3,7 @@ import {
   createScope,
   createTimeline,
   stagger
-} from '../../../dist/modules/index.js';
+} from 'animejs';
 
 createScope({
   mediaQueries: { minM: '(min-width: 800px)' }

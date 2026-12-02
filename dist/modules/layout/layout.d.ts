@@ -84,8 +84,10 @@ export type LayoutSpecificAnimationParams = {
     swapAt?: LayoutStateParams;
     enterFrom?: LayoutStateParams;
     leaveTo?: LayoutStateParams;
+    onComplete?: Callback<Timeline, void>;
+    onPause?: Callback<Timeline, void>;
 };
-export type LayoutAnimationParams = LayoutSpecificAnimationParams & TimerParams & TickableCallbacks<Timeline> & RenderableCallbacks<Timeline>;
+export type LayoutAnimationParams = LayoutSpecificAnimationParams & Omit<TimerOptions, "muted"> & Omit<TickableCallbacks<Timeline>, "onComplete" | "onPause"> & RenderableCallbacks<Timeline>;
 export type LayoutOptions = {
     children?: LayoutChildrenParam;
     properties?: Array<string>;
@@ -101,6 +103,8 @@ export type LayoutNodeProperties = Record<string, number | string | FunctionValu
     clientTop: number;
     width: number;
     height: number;
+    originX: number;
+    originY: number;
 };
 export type LayoutNode = {
     id: string;
@@ -117,6 +121,7 @@ export type LayoutNode = {
     isTarget: boolean;
     isEntering: boolean;
     isLeaving: boolean;
+    isScaling: boolean;
     hasTransform: boolean;
     inlineStyles: Array<string>;
     inlineTransforms: string | null;
@@ -139,6 +144,8 @@ export type LayoutNode = {
     measuredIsVisible: boolean;
     measuredIsRemoved: boolean;
     measuredIsInsideRoot: boolean;
+    measuredIsScalable: boolean;
+    measuredFillsBox: boolean;
     properties: LayoutNodeProperties;
     _head: LayoutNode | null;
     _tail: LayoutNode | null;
@@ -146,6 +153,10 @@ export type LayoutNode = {
     _next: LayoutNode | null;
 };
 export type LayoutNodeIterator = (node: LayoutNode, index: number) => void;
+export type LayoutTransitionStates = {
+    oldState: LayoutSnapshot;
+    newState: LayoutSnapshot;
+};
 import type { DOMTarget } from '../types/index.js';
 declare class LayoutSnapshot {
     /**
@@ -214,7 +225,8 @@ import type { WAAPIAnimation } from '../waapi/waapi.js';
 import type { DOMTargetSelector } from '../types/index.js';
 import type { FunctionValue } from '../types/index.js';
 import type { EasingParam } from '../types/index.js';
-import type { TimerParams } from '../types/index.js';
+import type { Callback } from '../types/index.js';
+import type { TimerOptions } from '../types/index.js';
 import type { TickableCallbacks } from '../types/index.js';
 import type { RenderableCallbacks } from '../types/index.js';
 export {};

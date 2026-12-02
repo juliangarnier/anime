@@ -12,11 +12,11 @@ import {
   PerspectiveCamera, AmbientLight, DirectionalLight,
 } from 'three';
 
-import { animate, createTimeline, createTimer, utils } from '../../../../dist/modules/index.js';
+import { animate, createTimeline, createTimer, utils } from 'animejs';
 
 // Side-effect import: registers the three.js adapter so animate() and
 // createTimeline() recognize raw three.js objects with flat properties.
-import '../../../../dist/modules/adapters/three/index.js';
+import 'animejs/adapters/three';
 
 // scene setup
 

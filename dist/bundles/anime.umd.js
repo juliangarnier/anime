@@ -1,6 +1,6 @@
 /**
  * Anime.js - UMD bundle
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -18,6 +18,7 @@
  * @property {Boolean} [reversed]
  * @property {Boolean} [alternate]
  * @property {Boolean} [persist]
+ * @property {Boolean} [muted]
  * @property {Boolean|ScrollObserver} [autoplay]
  * @property {Number|FunctionValue} [duration]
  * @property {Number|FunctionValue} [delay]
@@ -69,13 +70,8 @@
  * @property {Number} [total]
  * @property {EasingParam} [ease]
  * @property {TweenModifier} [modifier]
- * @property {Number|[Number, Number]} [jitter] Additive uniform noise on the
- *   computed stagger value. Number form gives flat `+/-jitter`; tuple form
- *   ramps the magnitude `start -> end` across the from/axis/grid ordering
- *   and respects `ease`.
- * @property {Boolean|Number} [seed] Seed for jitter draws and `from: 'random'`
- *   shuffling. `false` (default) uses Math.random. `true` seeds with `0`. A
- *   number is used directly as the seed.
+ * @property {Number|[Number, Number]} [jitter] Random offset added to each staggered value, a pair ramps the offset from the first to the last value
+ * @property {Boolean|Number} [seed] Seed of the random draws of jitter and from random, true seeds with 0 and false uses Math.random
  */
 
 // Targets types
@@ -144,14 +140,16 @@
  * @property {Number} [velocity=0] - Initial velocity, default 0
  * @property {Number} [bounce=0] - Initial bounce, default 0
  * @property {Number} [duration=0] - The perceived duration, default 0
- * @property {Callback<JSAnimation>} [onComplete] - Callback function called when the spring currentTime hits the perceived duration
+ * @property {Callback<JSAnimation, Spring>} [onComplete] - Callback function called when the spring currentTime hits the perceived duration
  */
 
  // Callback types
 
+// Type self and this apart, a callback can receive an animation and bind this to another object or to nothing.
 /**
  * @template T
- * @typedef {{ method(self: T): * }['method']} Callback
+ * @template [This=T]
+ * @typedef {{ method(this: This, self: T): * }['method']} Callback
  */
 
 /**
@@ -175,6 +173,7 @@
 
 /**
  * @typedef {Object} TimerOptions
+ * @property {Boolean} [muted]
  * @property {Number|String} [id]
  * @property {TweenParamValue} [duration]
  * @property {TweenParamValue} [delay]
@@ -218,7 +217,6 @@
 
 /**
  * @typedef {Object} Tween
- * @property {Number} id
  * @property {JSAnimation} parent
  * @property {String} property
  * @property {Target} target
@@ -236,26 +234,18 @@
  * @property {String} _unit
  * @property {TweenModifier} _modifier
  * @property {Number} _currentTime
- * @property {Number} _delay
  * @property {Number} _updateDuration
  * @property {Number} _startTime
  * @property {Number} _changeDuration
- * @property {Number} _absoluteStartTime
- * @property {Number} _absoluteUpdateStartTime
- * @property {Number} _absoluteEndTime
- * @property {Number} _hasFromValue
  * @property {tweenTypes} _tweenType
- * @property {((target: any, value: number, tween: Tween) => void) | null} _setter
+ * @property {((target: Target, value: Number, tween: Tween, muteCallbacks: Number) => void) | null} _setter
  * @property {valueTypes} _valueType
  * @property {Number} _composition
- * @property {Number} _isOverlapped
  * @property {Number} _isOverridden
- * @property {Number} _renderTransforms
- * @property {String} _inlineValue
- * @property {Tween} _prevRep
- * @property {Tween} _nextRep
- * @property {Tween} _prevAdd
- * @property {Tween} _nextAdd
+ * @property {Number} _keyStart
+ * @property {Number} _keyEnd
+ * @property {Tween} _prevSibling
+ * @property {String|Number|null|undefined|Symbol} _inlineValue
  * @property {Tween} _prev
  * @property {Tween} _next
  */
@@ -270,10 +260,12 @@
  * @property {Array.<String>} s - Strings (complex value type)
  */
 
-/** @typedef {{_head: null|Tween, _tail: null|Tween}} TweenPropertySiblings */
-/** @typedef {Record<String, TweenPropertySiblings>} TweenLookups */
-/** @typedef {WeakMap.<Target, TweenLookups>} TweenReplaceLookups */
-/** @typedef {Map.<Target, TweenLookups>} TweenAdditiveLookups */
+/**
+ * @typedef {{
+ *   [property: string]: Tween,
+ *   [owner: symbol]: Target,
+ * }} TweenLookups
+ */
 
 // JSAnimation types
 
@@ -291,6 +283,7 @@
 
 /**
  * @typedef {Object} TweenParamsOptions
+ * @property {Boolean} [muted]
  * @property {TweenParamValue} [duration]
  * @property {TweenParamValue} [delay]
  * @property {EasingParam|FunctionValue} [ease]
@@ -677,6 +670,28 @@
  * }} DrawableSVGGeometry
  */
 
+/**
+ * Identity of one timeline call or sync statement.
+ * @typedef {Object} TimelineMarkerParams
+ * @property {String|Number} [id]
+ * @property {Boolean} [muted]
+ */
+
+/**
+ * @template {Timer} [T=Timer]
+ * @typedef {TimelineMarkerParams & {
+ *   callback: Callback<T, void>
+ * }} TimelineCallParams
+ */
+
+/** @typedef {Omit<Tickable, 'then'>|Omit<WAAPIAnimation, 'then'>|globalThis.Animation} TimelineSyncTarget */
+
+/**
+ * @typedef {TimelineMarkerParams & {
+ *   target: TimelineSyncTarget|Array<TimelineSyncTarget>
+ * }} TimelineSyncParams
+ */
+
 
 (function (global, factory) {
   typeof exports === 'object' && typeof module !== 'undefined' ? factory(exports) :
@@ -724,23 +739,50 @@
   };
 
   /** @enum {Number} */
+  const overrideTypes = {
+    NONE: 0,
+    // A timeline child that waits for its property or has given it to a later child
+    TIMELINE: 1,
+    // Replaced for good by a later animation, or muted
+    PERMANENT: 2,
+  };
+
+  /** @enum {Number} */
   const compositionTypes = {
     replace: 0,
     none: 1,
     blend: 2,
+    // Mark a muted tween, it joins no sibling list and render skips it through _isOverridden.
+    // Keep the mute check out of render, which runs on every frame.
+    muted: 3,
+  };
+
+  // Map the public composition names so a minifier can inline every read of compositionTypes.
+  const compositionNames = {
+    replace: compositionTypes.replace,
+    none: compositionTypes.none,
+    blend: compositionTypes.blend,
   };
 
   // Cache symbols
 
-  const isRegisteredTargetSymbol = Symbol();
   const isDomSymbol = Symbol();
   const isSvgSymbol = Symbol();
   const transformsSymbol = Symbol();
   const proxyTargetSymbol = Symbol();
+  // Hold the replace sibling lookups of a registered target, its presence marks the registration.
+  // A module WeakMap made setup slower and doubled render time after a hidden tab load.
+  const replaceLookupsSymbol = Symbol();
+  // Hold the owner of a lookups object so a copy or proxy that carries it keeps its own apart.
+  const lookupsOwnerSymbol = Symbol();
+  // Mark a tween that read no original value so revert leaves its property to the sibling that did.
+  const noOriginalValueSymbol = Symbol();
 
   // Numbers
 
-  const minValue = 1e-11;
+  const minValue = 1e-7;
+  // Half the step of the rounding of times to 7 decimals.
+  const timeTolerance = 5e-8;
   const maxValue = 1e12;
   const K = 1e3;
   const maxFps = 240;
@@ -752,16 +794,11 @@
 
   // Arrays
 
-  // Shared sentinel for tween slots that don't hold array data. Never mutated, only read; COMPLEX and COLOR tweens always replace the slot before writing.
+  // Share one empty array for tween slots without array data, never mutate it.
+  // COMPLEX and COLOR tweens replace the slot before they write.
   const emptyArray = [];
 
-  const shortTransforms = /*#__PURE__*/ (() => {
-    const map = new Map();
-    map.set('x', 'translateX');
-    map.set('y', 'translateY');
-    map.set('z', 'translateZ');
-    return map;
-  })();
+  const shortTransforms = /*#__PURE__*/ new Map([['x', 'translateX'], ['y', 'translateY'], ['z', 'translateZ']]);
 
   const validTransforms = [
     'perspective',
@@ -799,10 +836,8 @@
 
   const validRgbHslRgx = /\)\s*[-.\d]/;
   const hexTestRgx = /(^#([\da-f]{3}){1,2}$)|(^#([\da-f]{4}){1,2}$)/i;
-  const rgbExecRgx = /rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/i;
-  const rgbaExecRgx = /rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(-?\d+|-?\d*.\d+)\s*\)/i;
-  const hslExecRgx = /hsl\(\s*(-?\d+|-?\d*.\d+)\s*,\s*(-?\d+|-?\d*.\d+)%\s*,\s*(-?\d+|-?\d*.\d+)%\s*\)/i;
-  const hslaExecRgx = /hsla\(\s*(-?\d+|-?\d*.\d+)\s*,\s*(-?\d+|-?\d*.\d+)%\s*,\s*(-?\d+|-?\d*.\d+)%\s*,\s*(-?\d+|-?\d*.\d+)\s*\)/i;
+  // Match the first three to five tokens of a color function, split on spaces, commas or a slash.
+  const colorFunctionExecRgx = /\(\s*([^\s,/]+)[\s,]+([^\s,/]+)[\s,]+([^\s,/)]+)(?:[\s,/]+([^\s,/)]+))?(?:[\s,/]+([^\s,/)]+))?/;
   // export const digitWithExponentRgx = /[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?/g;
   const digitWithExponentRgx = /[-+]?\d*\.?\d+(?:e[-+]?\d)?/gi;
   // export const unitsExecRgx = /^([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)+([a-z]+|%)$/i;
@@ -810,22 +845,23 @@
   const lowerCaseRgx = /([a-z])([A-Z])/g;
   const relativeValuesExecRgx = /(\*=|\+=|-=)/;
   const cssVariableMatchRgx = /var\(\s*(--[\w-]+)(?:\s*,\s*([^)]+))?\s*\)/;
+  const keywordTestRgx = /^[a-z]+$/i;
 
   
 
   /**
    * @typedef {Object} EditorGlobals
-   * @property {boolean} showPanel
    * @property {Function} addAnimation
-   * @property {Function} addSet
+   * @property {Function|null} addSet
    * @property {Function} addTimeline
    * @property {Function} addTimelineChild
    * @property {Function} addTimelineLabel
    * @property {Function} addTimelineCall
    * @property {Function} addTimelineSync
-   * @property {Function} resolveStagger
-   * @property {Object|null} _head
-   * @property {Object|null} _tail
+   * @property {Function|null} addTimelineTimer
+   * @property {Function} addLayout
+   * @property {Function} addLayoutTransition
+   * @property {Function} createTweak
    */
 
   /** @type {DefaultsParams} */
@@ -839,6 +875,7 @@
     reversed: false,
     alternate: false,
     autoplay: true,
+    muted: false,
     persist: false,
     duration: K,
     delay: 0,
@@ -867,7 +904,7 @@
     defaults,
     /** @type {Number} */
     precision: 4,
-    /** @type {Number} equals 1 in ms mode, 0.001 in s mode */
+    /** @type {Number} equals 1 in ms mode, 1000 in s mode */
     timeScale: 1,
     /** @type {Number} */
     tickThreshold: 200,
@@ -875,7 +912,27 @@
     editor: null,
   };
 
-  const globalVersions = { version: '4.5.0', engine: null };
+  /**
+   * Wraps a factory so the editor can turn its result into an editable tweak when one is active, and
+   * returns the result untouched otherwise. Used by the eases registry, stagger and random.
+   *
+   * @param {String} type The tweak type, for example Ease or Stagger.
+   * @param {String} name The registry key the editor serializes back to a call.
+   * @param {Function} fn The factory whose result is the live anime value.
+   * @return {Function} A function with the same call signature as fn.
+   */
+  const makeTweakable = (type, name, fn) => function() {
+    const result = fn.apply(null, arguments);
+    const editor = globals.editor;
+    // Build the args array only for the editor, the no editor path stays allocation free.
+    return editor ? editor.createTweak(result, type, name, Array.prototype.slice.call(arguments)) : result;
+  };
+
+  // The build writes the package version in place of the placeholder, the type stays a string.
+  /** @type {string} */
+  const version = '5.0.0';
+
+  const globalVersions = { version, engine: null };
 
   if (isBrowser) {
     if (!win.AnimeJS) win.AnimeJS = [];
@@ -900,8 +957,8 @@
    */
   const stringStartsWith = (str, sub) => str.indexOf(sub) === 0;
 
-  // Note: Date.now is used instead of performance.now since it is precise enough for timings calculations, performs slightly faster and works in Node.js environement.
-  const now = Date.now;
+  // Read performance.now, the clock of the requestAnimationFrame timestamp, so the times of the engine loop and of the other calls compare.
+  const now = performance.now.bind(performance);
 
   // Types checkers
 
@@ -917,7 +974,7 @@
   /**@param {any} a @return {a is undefined} */
   const isUnd = a => typeof a === 'undefined';
   /**@param {any} a @return {a is null | undefined} */
-  const isNil = a => isUnd(a) || a === null;
+  const isNil = a => a == null;
   /**@param {any} a @return {a is SVGElement} */
   const isSvg = a => isBrowser && a instanceof SVGElement;
   /**@param {any} a @return {Boolean} */
@@ -926,8 +983,14 @@
   const isRgb = a => stringStartsWith(a, 'rgb');
   /**@param {any} a @return {Boolean} */
   const isHsl = a => stringStartsWith(a, 'hsl');
+  /**@param {any} a @return {Boolean} */
+  const isOklab = a => stringStartsWith(a, 'oklab(');
+  /**@param {any} a @return {Boolean} */
+  const isOklch = a => stringStartsWith(a, 'oklch(');
+  /**@param {any} a @return {Boolean} */
+  const isColorFn = a => stringStartsWith(a, 'color(');
   /**@param {any} a @return {Boolean} */ // Make sure boxShadow syntax like 'rgb(255, 0, 0) 0px 0px 6px 0px' is not a valid color type
-  const isCol = a => isHex(a) || ((isRgb(a) || isHsl(a)) && (a[a.length - 1] === ')' || !validRgbHslRgx.test(a)));
+  const isCol = a => isHex(a) || ((isRgb(a) || isHsl(a) || isOklab(a) || isOklch(a) || isColorFn(a)) && (a[a.length - 1] === ')' || !validRgbHslRgx.test(a)));
   /**@param {any} a @return {Boolean} */
   const isKey = a => !globals.defaults.hasOwnProperty(a);
 
@@ -977,6 +1040,7 @@
   const floor = Math.floor;
   const asin = Math.asin;
   const max = Math.max;
+  const min = Math.min;
   const atan2 = Math.atan2;
   const PI = Math.PI;
   const _round = Math.round;
@@ -991,6 +1055,9 @@
    */
   const clamp$1 = (v, min, max) => v < min ? min : v > max ? max : v;
 
+  // Hold the multipliers round reads so it skips an exponentiation per call, which cost 8 to 13 percent on CSS updates.
+  const powersOfTen = [1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12];
+
   /**
    * Rounds a number to specified decimal places
    *
@@ -998,12 +1065,12 @@
    * @param  {Number} decimalLength - Number of decimal places
    * @return {Number}
    */
-   const round$1 = (v, decimalLength) => {
-     if (decimalLength < 0) return v;
-     if (!decimalLength) return _round(v);
-     const p = 10 ** decimalLength;
-     return _round(v * p) / p;
-   };
+  const round$1 = (v, decimalLength) => {
+    if (decimalLength < 0) return v;
+    if (!decimalLength) return _round(v);
+    const p = powersOfTen[decimalLength] || 10 ** decimalLength;
+    return _round(v * p) / p;
+  };
 
   /**
    * Snaps a value to nearest increment or array value
@@ -1033,12 +1100,53 @@
   const clampInfinity = v => v === Infinity ? maxValue : v === -Infinity ? -maxValue : v;
 
   /**
+   * Rounds a time in milliseconds to 7 decimals
+   * A time below the rounding precision keeps its value, so a stretch to 0 keeps the proportions of its parts.
+   *
+   * @param  {Number} v - Time value to round
+   * @return {Number}
+   */
+  const roundTime = v => abs(v) < minValue ? v : round$1(v, 7);
+
+  /**
    * Normalizes time value with minimum threshold
    *
    * @param  {Number} v - Time value to normalize
    * @return {Number}
    */
-  const normalizeTime = v => v <= minValue ? minValue : clampInfinity(round$1(v, 11));
+  const normalizeTime = v => v <= 0 ? minValue : clampInfinity(roundTime(v));
+
+  /**
+   * Returns the duration of all the iterations and the loop delays between them
+   *
+   * @param  {Number} iterationDuration
+   * @param  {Number} loopDelay
+   * @param  {Number} iterationCount
+   * @return {Number}
+   */
+  const getTotalDuration = (iterationDuration, loopDelay, iterationCount) => clampInfinity(iterationCount > 1 ? round$1((iterationDuration + loopDelay) * iterationCount - loopDelay, 7) : iterationDuration) || minValue;
+
+  // Read the time unit through a local binding, V8 then folds it in seek.
+  // Reading the imported globals there cost 2.4 to 5.3 percent on one property updates in Chrome.
+  const timeSettings = globals;
+
+  /**
+   * Converts a time in the unit of engine.timeUnit to milliseconds
+   * Rounds to the precision of all derived times, so a time written in seconds equals the stored time.
+   *
+   * @param  {Number} time
+   * @return {Number}
+   */
+  // Round inline, a call to round here made one property seeks 4 percent slower in Chrome.
+  const toMs = time => _round(time * timeSettings.timeScale * 1e7) / 1e7;
+
+  /**
+   * Converts a time in milliseconds to the unit of engine.timeUnit
+   *
+   * @param  {Number} time
+   * @return {Number}
+   */
+  const fromMs = time => time / timeSettings.timeScale;
 
   // Arrays
 
@@ -1066,25 +1174,72 @@
     }  return merged;
   };
 
+  // Completion promises
+
+  let resolvingCompletion = null;
+
+  /**
+   * @this {Timer|WAAPIAnimation}
+   * @param {Function} [callback]
+   * @return {Promise<unknown>}
+   */
+  function completionThen(callback = noopModifier) {
+    const instance = this;
+    return new Promise((resolve, reject) => {
+      // A muted instance never delivers completion, so its listeners stay pending like its callbacks.
+      if (/** @type {Timer} */(instance).muted) return;
+      const onResolve = () => {
+        const previous = resolvingCompletion;
+        // Mark instance as resolving so getCompletionThen hides then and the Promise does not call it again.
+        resolvingCompletion = instance;
+        try {
+          resolve(callback(instance));
+        } catch (error) {
+          reject(error);
+        }
+        resolvingCompletion = previous;
+      };
+      if (instance.completed) {
+        onResolve();
+      } else {
+        if (instance._resolve === noop) {
+          const callbacks = [];
+          // Queue and drain through the existing resolver so instances need no extra fields.
+          instance._resolve = listener => {
+            if (isFnc(listener)) {
+              callbacks.push(listener);
+            } else {
+              // The completing instance passes itself, so a queue moved to another instance drains once.
+              listener._resolve = noop;
+              for (let i = 0, l = callbacks.length; i < l; i++) callbacks[i]();
+            }
+          };
+        }
+        instance._resolve(onResolve);
+      }
+    });
+  }
+
+  // A Promise that resolves to an instance reads then again and would call it forever.
+  // Return null only during this second read so the loop stops without a temporary field on the instance.
+  /**
+   * @param {Timer|WAAPIAnimation} instance
+   * @return {Function|null}
+   */
+  const getCompletionThen = instance => resolvingCompletion === instance ? null : completionThen;
+
   // Linked lists
 
   /**
    * @param  {Object} parent
    * @param  {Function} callback
    * @param  {Boolean} [reverse]
-   * @param  {String} [prevProp]
-   * @param  {String} [nextProp]
    * @return {void}
    */
-  const forEachChildren = (parent, callback, reverse, prevProp = '_prev', nextProp = '_next') => {
-    let next = parent._head;
-    let adjustedNextProp = nextProp;
-    if (reverse) {
-      next = parent._tail;
-      adjustedNextProp = prevProp;
-    }
+  const forEachChildren = (parent, callback, reverse) => {
+    let next = reverse ? parent._tail : parent._head;
     while (next) {
-      const currentNext = next[adjustedNextProp];
+      const currentNext = reverse ? next._prev : next._next;
       callback(next);
       next = currentNext;
     }
@@ -1093,35 +1248,31 @@
   /**
    * @param  {Object} parent
    * @param  {Object} child
-   * @param  {String} [prevProp]
-   * @param  {String} [nextProp]
    * @return {void}
    */
-  const removeChild = (parent, child, prevProp = '_prev', nextProp = '_next') => {
-    const prev = child[prevProp];
-    const next = child[nextProp];
-    prev ? prev[nextProp] = next : parent._head = next;
-    next ? next[prevProp] = prev : parent._tail = prev;
-    child[prevProp] = null;
-    child[nextProp] = null;
+  const removeChild = (parent, child) => {
+    const prev = child._prev;
+    const next = child._next;
+    prev ? prev._next = next : parent._head = next;
+    next ? next._prev = prev : parent._tail = prev;
+    child._prev = null;
+    child._next = null;
   };
 
   /**
    * @param  {Object} parent
    * @param  {Object} child
    * @param  {Function} [sortMethod]
-   * @param  {String} prevProp
-   * @param  {String} nextProp
    * @return {void}
    */
-  const addChild = (parent, child, sortMethod, prevProp = '_prev', nextProp = '_next') => {
+  const addChild = (parent, child, sortMethod) => {
     let prev = parent._tail;
-    while (prev && sortMethod && sortMethod(prev, child)) prev = prev[prevProp];
-    const next = prev ? prev[nextProp] : parent._head;
-    prev ? prev[nextProp] = child : parent._head = child;
-    next ? next[prevProp] = child : parent._tail = child;
-    child[prevProp] = prev;
-    child[nextProp] = next;
+    while (prev && sortMethod && sortMethod(prev, child)) prev = prev._prev;
+    const next = prev ? prev._next : parent._head;
+    prev ? prev._next = child : parent._head = child;
+    next ? next._prev = child : parent._tail = child;
+    child._prev = prev;
+    child._next = next;
   };
 
   
@@ -1129,16 +1280,15 @@
   /**
    * @param  {DOMTarget} target
    * @param  {String} propName
-   * @param  {Object} animationInlineStyles
+   * @param  {InlineValueStore} [inlineValueStore]
    * @return {String}
    */
-  const parseInlineTransforms = (target, propName, animationInlineStyles) => {
+  const parseInlineTransforms = (target, propName, inlineValueStore) => {
     const inlineTransforms = target.style.transform;
     if (inlineTransforms) {
       const cachedTransforms = target[transformsSymbol];
       let pos = 0;
       const len = inlineTransforms.length;
-      let fullTranslateValue;
       while (pos < len) {
         // Skip whitespace
         while (pos < len && inlineTransforms.charCodeAt(pos) === 32) pos++;
@@ -1165,106 +1315,74 @@
         }
         const valueEnd = pos - 1;
         // Decompose multi-arg functions into individual axis properties
-        if (name === 'translate' || name === 'translate3d') {
-          if (c1 === -1) {
-            cachedTransforms.translateX = inlineTransforms.substring(valueStart, valueEnd).trim();
-          } else {
-            cachedTransforms.translateX = inlineTransforms.substring(valueStart, c1).trim();
-            if (c2 === -1) {
-              cachedTransforms.translateY = inlineTransforms.substring(c1 + 1, valueEnd).trim();
-            } else {
-              cachedTransforms.translateY = inlineTransforms.substring(c1 + 1, c2).trim();
-              cachedTransforms.translateZ = inlineTransforms.substring(c2 + 1, valueEnd).trim();
-            }
-          }
-          fullTranslateValue = inlineTransforms.substring(valueStart, valueEnd);
-        } else if (name === 'scale' || name === 'scale3d') {
-          if (c1 === -1) {
-            cachedTransforms.scale = inlineTransforms.substring(valueStart, valueEnd).trim();
-          } else {
-            cachedTransforms.scaleX = inlineTransforms.substring(valueStart, c1).trim();
-            if (c2 === -1) {
-              cachedTransforms.scaleY = inlineTransforms.substring(c1 + 1, valueEnd).trim();
-            } else {
-              cachedTransforms.scaleY = inlineTransforms.substring(c1 + 1, c2).trim();
-              cachedTransforms.scaleZ = inlineTransforms.substring(c2 + 1, valueEnd).trim();
-            }
-          }
-        } else {
+        const axes = name === 'translate' || name === 'translate3d' ? 'translate' : name === 'scale' || name === 'scale3d' ? 'scale' : null;
+        if (!axes) {
           cachedTransforms[name] = inlineTransforms.substring(valueStart, valueEnd);
+        } else if (c1 === -1) {
+          cachedTransforms[axes === 'scale' ? axes : 'translateX'] = inlineTransforms.substring(valueStart, valueEnd).trim();
+        } else {
+          cachedTransforms[axes + 'X'] = inlineTransforms.substring(valueStart, c1).trim();
+          cachedTransforms[axes + 'Y'] = inlineTransforms.substring(c1 + 1, c2 === -1 ? valueEnd : c2).trim();
+          if (c2 !== -1) cachedTransforms[axes + 'Z'] = inlineTransforms.substring(c2 + 1, valueEnd).trim();
         }
       }
       // Resolve the requested property from the cache
-      if (propName === 'translate3d' && fullTranslateValue) {
-        if (animationInlineStyles) animationInlineStyles[propName] = fullTranslateValue;
-        return fullTranslateValue;
-      }
       const cached = cachedTransforms[propName];
       if (!isUnd(cached)) {
-        if (animationInlineStyles) animationInlineStyles[propName] = cached;
+        if (inlineValueStore) inlineValueStore.value = cached;
         return cached;
       }
     }
-    return propName === 'translate3d' ? '0px, 0px, 0px' :
-      propName === 'rotate3d' ? '0, 0, 0, 0deg' :
-      stringStartsWith(propName, 'scale') ? '1' :
+    return stringStartsWith(propName, 'scale') ? '1' :
       stringStartsWith(propName, 'rotate') || stringStartsWith(propName, 'skew') ? '0deg' : '0px';
   };
 
   /**
    * Builds a CSS transform string from the target's cached transform properties.
-   * Iterates validTransforms in order (perspective > translate > rotate > scale > skew > matrix).
+   * Emits properties in order (perspective > translate > rotate > scale > skew > matrix).
    * When adjacent axis properties are all present, emits a shorter shorthand (translateX + translateY -> translate(x, y))
-   * The index is advanced past consumed properties so they are not emitted twice.
    * Properties without a grouping partner (e.g. translateY alone, scaleZ alone) emit individually.
    *
-   * @param  {Record<String, String>} props
+   * @param {Record<String, String>} props
    * @return {String}
    */
   const buildTransformString = (props) => {
+    // Read each transform by name, a keyed loop over validTransforms cost 19 to 26 percent on CSS transform updates.
     let str = emptyString;
-    for (let i = 0, l = validTransforms.length; i < l; i++) {
-      const key = validTransforms[i];
-      const val = props[key];
-      if (val !== undefined) {
-        // Group translateX with adjacent translateY / translateZ
-        if (key === 'translateX') {
-          const next = props.translateY;
-          if (next !== undefined) {
-            const next2 = props.translateZ;
-            if (next2 !== undefined) {
-              str += `translate3d(${val},${next},${next2}) `;
-              i += 2;
-            } else {
-              str += `translate(${val},${next}) `;
-              i += 1;
-            }
-            continue;
-          }
-        }
-        // Group scaleX with adjacent scaleY / scaleZ (only when standalone scale is absent)
-        if (key === 'scaleX' && props.scale === undefined) {
-          const next = props.scaleY;
-          if (next !== undefined) {
-            const next2 = props.scaleZ;
-            if (next2 !== undefined) {
-              str += `scale3d(${val},${next},${next2}) `;
-              i += 2;
-            } else {
-              str += `scale(${val},${next}) `;
-              i += 1;
-            }
-            continue;
-          }
-        }
-        // All other properties: emit individually using pre-built fragment string
-        str += `${transformsFragmentStrings[key]}${val}) `;
-      }
-      // Preserve non-animatable rotate3d in correct position (after rotateZ, before scale)
-      if (key === 'rotateZ') {
-        if (props.rotate3d !== undefined) str += `rotate3d(${props.rotate3d}) `;
-      }
+    if (props.perspective !== undefined) str += `perspective(${props.perspective}) `;
+    // Group translateX with adjacent translateY / translateZ
+    const x = props.translateX;
+    const y = props.translateY;
+    const z = props.translateZ;
+    if (x !== undefined && y !== undefined) {
+      str += z !== undefined ? `translate3d(${x},${y},${z}) ` : `translate(${x},${y}) `;
+    } else {
+      if (x !== undefined) str += `translateX(${x}) `;
+      if (y !== undefined) str += `translateY(${y}) `;
+      if (z !== undefined) str += `translateZ(${z}) `;
     }
+    if (props.rotate !== undefined) str += `rotate(${props.rotate}) `;
+    if (props.rotateX !== undefined) str += `rotateX(${props.rotateX}) `;
+    if (props.rotateY !== undefined) str += `rotateY(${props.rotateY}) `;
+    if (props.rotateZ !== undefined) str += `rotateZ(${props.rotateZ}) `;
+    // Preserve non-animatable rotate3d in correct position (after rotateZ, before scale)
+    if (props.rotate3d !== undefined) str += `rotate3d(${props.rotate3d}) `;
+    const scale = props.scale;
+    const sx = props.scaleX;
+    const sy = props.scaleY;
+    const sz = props.scaleZ;
+    if (scale !== undefined) str += `scale(${scale}) `;
+    // Group scaleX with adjacent scaleY / scaleZ (only when standalone scale is absent)
+    if (scale === undefined && sx !== undefined && sy !== undefined) {
+      str += sz !== undefined ? `scale3d(${sx},${sy},${sz}) ` : `scale(${sx},${sy}) `;
+    } else {
+      if (sx !== undefined) str += `scaleX(${sx}) `;
+      if (sy !== undefined) str += `scaleY(${sy}) `;
+      if (sz !== undefined) str += `scaleZ(${sz}) `;
+    }
+    if (props.skew !== undefined) str += `skew(${props.skew}) `;
+    if (props.skewX !== undefined) str += `skewX(${props.skewX}) `;
+    if (props.skewY !== undefined) str += `skewY(${props.skewY}) `;
     // Preserve non-animatable matrix/matrix3d from inline styles
     if (props.matrix !== undefined) str += `matrix(${props.matrix}) `;
     if (props.matrix3d !== undefined) str += `matrix3d(${props.matrix3d}) `;
@@ -1283,13 +1401,24 @@
    *     (target, value) => target.setValue(value),
    *   );
    *
-   * For scalar tweens, `value` is the interpolated number. For color and complex tweens it is `undefined`; read `tween._numbers` instead. `gate(target)` scopes the prop to a subset of matching targets.
+   * For scalar tweens, value is the interpolated number. For color and complex tweens it is undefined, read tween._numbers instead.
    *
-   * Resolution order: every Adapter's target adapters in registration order (first match wins) then every Adapter's property resolvers (first non-null wins) then engine direct property path.
+   * Resolution order: the target adapters of every Adapter in registration order, first match wins, then the property resolvers of every Adapter, first non null wins, then the engine property path.
    */
 
+  
 
-  const adapters = /** @type {Adapter[]} */([]);
+  /**
+   * @typedef TargetAdapterEntry
+   * @property {(t: any) => any} get
+   * @property {(target: any, value: number, tween: Tween) => void} set
+   * @property {(t: any) => boolean} [gate]
+   */
+
+  /** @typedef {(target: any, name: string) => TargetAdapterEntry | null} PropertyResolver */
+
+  /** @type {Adapter[]} */
+  const adapters = [];
 
   /**
    * Internal resolution. Tries every Adapter's target adapters first (in registration order, first match wins), then every Adapter's property resolvers.
@@ -1300,26 +1429,26 @@
    */
   function resolveAdapterEntry(target, name) {
     if (!target) return null;
-    const al = adapters.length;
-    outer: for (let i = 0; i < al; i++) {
-      const a = adapters[i];
-      if (a.detect && !a.detect(target)) continue;
-      const tas = a.targetAdapters;
-      for (let j = 0, m = tas.length; j < m; j++) {
-        const ta = tas[j];
-        if (ta.detect(target)) {
-          const entry = ta.props[name];
+    const adapterCount = adapters.length;
+    outer: for (let i = 0; i < adapterCount; i++) {
+      const adapter = adapters[i];
+      if (adapter.detect && !adapter.detect(target)) continue;
+      const targetAdapters = adapter.targetAdapters;
+      for (let j = 0, m = targetAdapters.length; j < m; j++) {
+        const targetAdapter = targetAdapters[j];
+        if (targetAdapter.detect(target)) {
+          const entry = targetAdapter.props[name];
           if (entry && (!entry.gate || entry.gate(target))) return entry;
           break outer;
         }
       }
     }
-    for (let i = 0; i < al; i++) {
-      const a = adapters[i];
-      if (a.detect && !a.detect(target)) continue;
-      const rs = a.propertyResolvers;
-      for (let j = 0, m = rs.length; j < m; j++) {
-        const entry = rs[j](target, name);
+    for (let i = 0; i < adapterCount; i++) {
+      const adapter = adapters[i];
+      if (adapter.detect && !adapter.detect(target)) continue;
+      const resolvers = adapter.propertyResolvers;
+      for (let j = 0, m = resolvers.length; j < m; j++) {
+        const entry = resolvers[j](target, name);
         if (entry) return entry;
       }
     }
@@ -1327,22 +1456,6 @@
   }
 
   
-
-  /**
-   * RGB / RGBA Color value string -> RGBA values array
-   * @param  {String} rgbValue
-   * @return {ColorArray}
-   */
-  const rgbToRgba = rgbValue => {
-    const rgba = rgbExecRgx.exec(rgbValue) || rgbaExecRgx.exec(rgbValue);
-    const a = !isUnd(rgba[4]) ? +rgba[4] : 1;
-    return [
-      +rgba[1],
-      +rgba[2],
-      +rgba[3],
-      a
-    ]
-  };
 
   /**
    * HEX3 / HEX3A / HEX6 / HEX6A Color value string -> RGBA values array
@@ -1376,28 +1489,90 @@
   };
 
   /**
-   * HSL / HSLA Color value string -> RGBA values array
-   * @param  {String} hslValue
+   * HSL channels 0-1 -> RGBA values array
+   * @param  {Number} h
+   * @param  {Number} s
+   * @param  {Number} l
+   * @param  {Number} alpha
    * @return {ColorArray}
    */
-  const hslToRgba = hslValue => {
-    const hsla = hslExecRgx.exec(hslValue) || hslaExecRgx.exec(hslValue);
-    const h = +hsla[1] / 360;
-    const s = +hsla[2] / 100;
-    const l = +hsla[3] / 100;
-    const a = !isUnd(hsla[4]) ? +hsla[4] : 1;
-    let r, g, b;
-    if (s === 0) {
-      r = g = b = l;
-    } else {
-      const q = l < .5 ? l * (1 + s) : l + s - l * s;
-      const p = 2 * l - q;
-      r = round$1(hue2rgb(p, q, h + 1 / 3) * 255, 0);
-      g = round$1(hue2rgb(p, q, h) * 255, 0);
-      b = round$1(hue2rgb(p, q, h - 1 / 3) * 255, 0);
-    }
-    return [r, g, b, a];
+  const hslChannelsToRgba = (h, s, l, alpha) => {
+    const q = l < .5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return [
+      round$1(hue2rgb(p, q, h + 1 / 3) * 255, 0),
+      round$1(hue2rgb(p, q, h) * 255, 0),
+      round$1(hue2rgb(p, q, h - 1 / 3) * 255, 0),
+      alpha,
+    ];
   };
+
+  /**
+   * Gamma encoded sRGB channel 0-1 -> channel 0-255, clipped to the sRGB gamut
+   * @param  {Number} c
+   * @return {Number}
+   */
+  const srgbChannel = c => round$1(clamp$1(c, 0, 1) * 255, 0);
+
+  /**
+   * Linear sRGB channel 0-1 -> gamma encoded sRGB channel 0-255, clipped to the sRGB gamut
+   * @param  {Number} linear
+   * @return {Number}
+   */
+  const linearToSrgbChannel = linear => {
+    const c = clamp$1(linear, 0, 1);
+    return srgbChannel(c <= .0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - .055);
+  };
+
+  /**
+   * Gamma encoded channel 0-1 -> linear channel 0-1, the transfer sRGB and Display P3 share
+   * @param  {Number} c
+   * @return {Number}
+   */
+  const srgbToLinear = c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+
+  /**
+   * Oklab channels -> RGBA values array
+   * @param  {Number} L
+   * @param  {Number} a
+   * @param  {Number} b
+   * @param  {Number} alpha
+   * @return {ColorArray}
+   */
+  const oklabChannelsToRgba = (L, a, b, alpha) => {
+    const l = (L + .3963377774 * a + .2158037573 * b) ** 3;
+    const m = (L - .1055613458 * a - .0638541728 * b) ** 3;
+    const s = (L - .0894841775 * a - 1.291485548 * b) ** 3;
+    return [
+      linearToSrgbChannel(4.0767416621 * l - 3.3077115913 * m + .2309699292 * s),
+      linearToSrgbChannel(-1.2684380046 * l + 2.6097574011 * m - .3413193965 * s),
+      linearToSrgbChannel(-0.0041960863 * l - .7034186147 * m + 1.707614701 * s),
+      alpha,
+    ];
+  };
+
+  /**
+   * A channel token -> number. A token that is not a number, like 'none', reads as zero and a percentage maps to its reference value
+   * @param  {String} token
+   * @param  {Number} percentReference
+   * @return {Number}
+   */
+  const parseChannel = (token, percentReference) => (token[token.length - 1] === '%' ? parseFloat(token) / 100 * percentReference : parseFloat(token)) || 0;
+
+  /**
+   * A channel token -> number between zero and its reference value, like CSS clamps it
+   * @param  {String} token
+   * @param  {Number} reference
+   * @return {Number}
+   */
+  const clampedChannel = (token, reference) => clamp$1(parseChannel(token, reference), 0, reference);
+
+  /**
+   * A hue token -> turns, a number without unit reads as degrees
+   * @param  {String} token
+   * @return {Number}
+   */
+  const parseHue = token => parseChannel(token, 360) / (token.endsWith('turn') ? 1 : token.endsWith('grad') ? 400 : token.endsWith('rad') ? 2 * PI : 360);
 
   /**
    * All in one color converter that converts a color string value into an array of RGBA values
@@ -1405,13 +1580,104 @@
    * @return {ColorArray}
    */
   const convertColorStringValuesToRgbaArray = colorString => {
-    return isRgb(colorString) ? rgbToRgba(colorString) :
-           isHex(colorString) ? hexToRgba(colorString) :
-           isHsl(colorString) ? hslToRgba(colorString) :
-           [0, 0, 0, 1];
+    // Read the channel tokens, a color function starts them with its color space name.
+    // One exec with capture groups, a global match of the tokens cost 11 percent on color setup.
+    const tokens = colorFunctionExecRgx.exec(colorString);
+    if (!tokens) return isHex(colorString) ? hexToRgba(colorString) : [0, 0, 0, 1];
+    const first = isColorFn(colorString) ? 2 : 1;
+    const t0 = tokens[first], t1 = tokens[first + 1], t2 = tokens[first + 2], t3 = tokens[first + 3];
+    const alpha = isUnd(t3) ? 1 : clampedChannel(t3, 1);
+    if (isRgb(colorString)) return [clampedChannel(t0, 255), clampedChannel(t1, 255), clampedChannel(t2, 255), alpha];
+    if (isHsl(colorString)) return hslChannelsToRgba(parseHue(t0), clampedChannel(t1, 100) / 100, clampedChannel(t2, 100) / 100, alpha);
+    // Scale a, b and chroma percentages to .4, their peak in oklab and oklch.
+    if (isOklab(colorString)) return oklabChannelsToRgba(parseChannel(t0, 1), parseChannel(t1, .4), parseChannel(t2, .4), alpha);
+    if (isOklch(colorString)) {
+      const chroma = parseChannel(t1, .4);
+      const hue = parseHue(t2) * 2 * PI;
+      return oklabChannelsToRgba(parseChannel(t0, 1), chroma * cos(hue), chroma * sin(hue), alpha);
+    }
+    if (first === 2) {
+      const space = tokens[1];
+      const c0 = parseChannel(t0, 1), c1 = parseChannel(t1, 1), c2 = parseChannel(t2, 1);
+      if (space === 'srgb') return [srgbChannel(c0), srgbChannel(c1), srgbChannel(c2), alpha];
+      if (space === 'srgb-linear') return [linearToSrgbChannel(c0), linearToSrgbChannel(c1), linearToSrgbChannel(c2), alpha];
+      if (space === 'display-p3') {
+        const r = srgbToLinear(c0), g = srgbToLinear(c1), b = srgbToLinear(c2);
+        return [
+          linearToSrgbChannel(1.2249401762805 * r - .2249401762805 * g),
+          linearToSrgbChannel(-0.042056954709 * r + 1.042056954709 * g),
+          linearToSrgbChannel(-0.01963755459 * r - .07863604555 * g + 1.09827360014 * b),
+          alpha,
+        ];
+      }
+    }
+    return [0, 0, 0, 1];
+  };
+
+  const angleUnitsMap = { 'deg': 1, 'rad': 180 / PI, 'turn': 360 };
+  const convertedValuesCache = {};
+
+  
+
+  /**
+   * @param  {DOMTarget} el
+   * @param  {Number} currentNumber
+   * @param  {String} currentUnit
+   * @param  {String} unit
+   * @param  {valueTypes} type
+   * @param  {Boolean} [force]
+   * @return {Number}
+   */
+  const convertValueUnit = (el, currentNumber, currentUnit, unit, type, force = false) => {
+    if (type === valueTypes.UNIT && currentUnit === unit) { // TODO: Check if checking against the same unit string is necessary
+      return currentNumber;
+    }
+    const cachedKey = currentNumber + currentUnit + unit;
+    const cached = convertedValuesCache[cachedKey];
+    if (!isUnd(cached) && !force) {
+      return cached;
+    } else {
+      let convertedValue;
+      if (currentUnit in angleUnitsMap) {
+        convertedValue = currentNumber * angleUnitsMap[currentUnit] / angleUnitsMap[unit];
+      } else {
+        const baseline = 100;
+        const tempEl = /** @type {DOMTarget} */(el.cloneNode());
+        const parentNode = el.parentNode;
+        const parentEl = (parentNode && (parentNode !== doc)) ? parentNode : doc.body;
+        parentEl.appendChild(tempEl);
+        const elStyle = tempEl.style;
+        // Measure the unit alone: the display, padding, border, size limits and flex sizing of the element would change the width
+        elStyle.cssText += 'display:block;padding:0;border:0;min-width:0;max-width:none;flex:none;';
+        elStyle.width = baseline + currentUnit;
+        const currentUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
+        elStyle.width = baseline + unit;
+        const newUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
+        const factor = currentUnitWidth / newUnitWidth;
+        parentEl.removeChild(tempEl);
+        convertedValue = factor * currentNumber;
+      }
+      convertedValuesCache[cachedKey] = convertedValue;
+      return convertedValue;
+    }
   };
 
   
+
+  /**
+   * @typedef {Object} InlineValueStore
+   * @property {String|Number|null|undefined|Symbol} value
+   */
+
+  /** @type {TweenDecomposedValue} */
+  const decomposedOriginalValue = {
+    t: valueTypes.NUMBER,
+    n: 0,
+    u: null,
+    o: null,
+    d: null,
+    s: null,
+  };
 
   /**
    * @template T, D
@@ -1424,7 +1690,7 @@
   };
 
   /**
-   * Resolve against the target when it's a DOM element, otherwise fall back to :root so non-DOM targets like three.js meshes and custom adapters still pick up CSS variables defined on the document.
+   * Read a CSS variable for a target, from the element itself or from the document root.
    *
    * @param  {String} value
    * @param  {Target} target
@@ -1432,8 +1698,9 @@
    */
   const resolveCssVar = (value, target) => {
     const match = value.match(cssVariableMatchRgx);
-    const el = target[isDomSymbol] ? target : document.documentElement;
-    let computed = getComputedStyle(/** @type {HTMLElement} */(el))?.getPropertyValue(match[1]);
+    // Fall back to the document root so non DOM targets like three.js meshes still read document CSS variables.
+    const element = target[isDomSymbol] ? target : document.documentElement;
+    let computed = getComputedStyle(/** @type {HTMLElement} */(element))?.getPropertyValue(match[1]);
     if ((!computed || computed.trim() === emptyString) && match[2]) computed = match[2].trim();
     return computed || 0;
   };
@@ -1443,31 +1710,32 @@
    * @param  {Target} target
    * @param  {Number} index
    * @param  {TargetsArray} targets
-   * @param  {Object|null} store
    * @param  {Tween|null} prevTween
    * @return {any}
    */
-  const getFunctionValue = (value, target, index, targets, store, prevTween) => {
+  const getFunctionValue = (value, target, index, targets, prevTween) => {
     if (isFnc(value)) {
-      if (!store) {
-        const computed = /** @type {Function} */(value)(target, index, targets, prevTween);
-        // Fallback to 0 if the function returns undefined, NaN, null, false or 0
-        return !isNaN(+computed) ? +computed : computed || 0;
-      }
-      const func = () => {
-        const computed = /** @type {Function} */(value)(target, index, targets, prevTween);
-        return !isNaN(+computed) ? +computed : computed || 0;
-      };
-      store.func = func;
-      return func();
+      const computed = /** @type {Function} */(value)(target, index, targets, prevTween);
+      // Fallback to 0 if the function returns undefined, NaN, null, false or 0
+      return !isNaN(+computed) ? +computed : computed || 0;
     }
     if (isStr(value) && stringStartsWith(value, cssVarPrefix)) {
-      if (!store) return resolveCssVar(/** @type {String} */(value), target);
-      const func = () => resolveCssVar(/** @type {String} */(value), target);
-      store.func = func;
-      return func();
+      return resolveCssVar(/** @type {String} */(value), target);
     }
     return value;
+  };
+
+  /**
+   * @param  {TweenPropValue} value
+   * @param  {Target} target
+   * @param  {Number} index
+   * @param  {TargetsArray} targets
+   * @param  {Tween|null} prevTween
+   * @return {Function|null}
+   */
+  const getValueResolver = (value, target, index, targets, prevTween) => {
+    return isFnc(value) || isStr(value) && stringStartsWith(value, cssVarPrefix) ?
+      () => getFunctionValue(value, target, index, targets, prevTween) : null;
   };
 
   /**
@@ -1493,15 +1761,16 @@
   /**
    * @param  {DOMTarget} target
    * @param  {String} propName
-   * @param  {Object} animationInlineStyles
+   * @param  {InlineValueStore} [inlineValueStore]
    * @return {String}
    */
-  const getCSSValue = (target, propName, animationInlineStyles) => {
+  const getCSSValue = (target, propName, inlineValueStore) => {
     const inlineStyles = target.style[propName];
-    if (inlineStyles && animationInlineStyles) {
-      animationInlineStyles[propName] = inlineStyles;
+    if (inlineStyles && inlineValueStore) {
+      inlineValueStore.value = inlineStyles;
     }
-    const value = inlineStyles || getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
+    // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
+    const value = inlineStyles && (inlineStyles === 'auto' || !keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
     return value === 'auto' ? '0' : value;
   };
 
@@ -1509,30 +1778,32 @@
    * @param {Target} target
    * @param {String} propName
    * @param {tweenTypes} [tweenType]
-   * @param {Object|void} [animationInlineStyles]
+   * @param {InlineValueStore} [inlineValueStore]
    * @return {String|Number}
    */
-  const getOriginalAnimatableValue = (target, propName, tweenType, animationInlineStyles) => {
+  const getOriginalAnimatableValue = (target, propName, tweenType, inlineValueStore) => {
+    // Clear the store first so its value is the inline value of this read, or none.
+    if (inlineValueStore) inlineValueStore.value = noOriginalValueSymbol;
     const type = !isUnd(tweenType) ? tweenType : getTweenType(target, propName);
     const adapterProp = resolveAdapterEntry(target, propName);
     if (adapterProp) {
       const value = adapterProp.get(target);
-      if (value && animationInlineStyles) animationInlineStyles[propName] = value;
+      if (inlineValueStore) inlineValueStore.value = value;
       return value == null ? 0 : value;
     }
     if (type === tweenTypes.OBJECT) {
       const value = target[propName];
-      if (value && animationInlineStyles) animationInlineStyles[propName] = value;
+      if (inlineValueStore) inlineValueStore.value = value;
       return value || 0;
     }
     if (type === tweenTypes.ATTRIBUTE) {
       const value = /** @type {DOMTarget} */(target).getAttribute(propName);
-      if (value && animationInlineStyles) animationInlineStyles[propName] = value;
+      if (value && inlineValueStore) inlineValueStore.value = value;
       return value;
     }
-    return type === tweenTypes.TRANSFORM ? parseInlineTransforms(/** @type {DOMTarget} */(target), propName, animationInlineStyles) :
-           type === tweenTypes.CSS_VAR ? getCSSValue(/** @type {DOMTarget} */(target), propName, animationInlineStyles).trimStart() :
-           getCSSValue(/** @type {DOMTarget} */(target), propName, animationInlineStyles);
+    return type === tweenTypes.TRANSFORM ? parseInlineTransforms(/** @type {DOMTarget} */(target), propName, inlineValueStore) :
+           type === tweenTypes.CSS_VAR ? getCSSValue(/** @type {DOMTarget} */(target), propName, inlineValueStore).trimStart() :
+           getCSSValue(/** @type {DOMTarget} */(target), propName, inlineValueStore);
   };
 
   /**
@@ -1547,109 +1818,114 @@
            x * y;
   };
 
-  /** @return {TweenDecomposedValue} */
-  const createDecomposedValueTargetObject = () => {
-    return {
-      /** @type {valueTypes} */
-      t: valueTypes.NUMBER,
-      n: 0,
-      u: null,
-      o: null,
-      d: null,
-      s: null,
+  /**
+   * @param  {String|Number|Object} rawValue
+   * @return {TweenDecomposedValue}
+   */
+  const decomposeRawValue = rawValue => {
+    /** @type {valueTypes} */
+    let type = valueTypes.NUMBER;
+    let number = 0;
+    let unit = null;
+    let operator = null;
+    let numbers = null;
+    let strings = null;
+    if (rawValue) {
+      const num = +rawValue;
+      if (!isNaN(num)) {
+        // It's a number
+        number = num;
+      } else {
+        // let str = /** @type {String} */(rawValue).trim();
+        let str = /** @type {String} */(rawValue);
+        // Parsing operators (+=, -=, *=) manually is much faster than using regex here
+        if (str[1] === '=') {
+          operator = str[0];
+          str = str.slice(2);
+        }
+        // Skip exec regex if the value type is complex or color to avoid long regex backtracking
+        const unitMatch = str.includes(' ') ? false : unitsExecRgx.exec(str);
+        if (unitMatch) {
+          // Has a number and a unit
+          type = valueTypes.UNIT;
+          number = +unitMatch[1];
+          unit = unitMatch[2];
+        } else if (operator) {
+          // Has an operator (+=, -=, *=)
+          number = +str;
+        } else if (isCol(str)) {
+          // Color string
+          type = valueTypes.COLOR;
+          numbers = convertColorStringValuesToRgbaArray(str);
+        } else {
+          // Is a more complex string (generally svg coords, calc() or filters CSS values)
+          const matchedNumbers = str.match(digitWithExponentRgx);
+          type = valueTypes.COMPLEX;
+          numbers = matchedNumbers ? matchedNumbers.map(Number) : [];
+          strings = str.split(digitWithExponentRgx);
+        }
+      }
     }
+    decomposedOriginalValue.t = type;
+    decomposedOriginalValue.n = number;
+    decomposedOriginalValue.u = unit;
+    decomposedOriginalValue.o = operator;
+    decomposedOriginalValue.d = numbers;
+    decomposedOriginalValue.s = strings;
+    return decomposedOriginalValue;
   };
 
   /**
-   * @param  {String|Number|Object} rawValue
-   * @param  {TweenDecomposedValue} targetObject
-   * @return {TweenDecomposedValue}
+   * Reads the start value of a tween again, for a refresh or for a timeline that composes the tween again.
+   * @param {Tween} tween
+   * @param {String|Number} value
    */
-  const decomposeRawValue = (rawValue, targetObject) => {
-    /** @type {valueTypes} */
-    targetObject.t = valueTypes.NUMBER;
-    targetObject.n = 0;
-    targetObject.u = null;
-    targetObject.o = null;
-    targetObject.d = null;
-    targetObject.s = null;
-    if (!rawValue) return targetObject;
-    const num = +rawValue;
-    if (!isNaN(num)) {
-      // It's a number
-      targetObject.n = num;
-      return targetObject;
-    }
-    // let str = /** @type {String} */(rawValue).trim();
-    let str = /** @type {String} */(rawValue);
-    // Parsing operators (+=, -=, *=) manually is much faster than using regex here
-    if (str[1] === '=') {
-      targetObject.o = str[0];
-      str = str.slice(2);
-    }
-    // Skip exec regex if the value type is complex or color to avoid long regex backtracking
-    const unitMatch = str.includes(' ') ? false : unitsExecRgx.exec(str);
-    if (unitMatch) {
-      // Has a number and a unit
-      targetObject.t = valueTypes.UNIT;
-      targetObject.n = +unitMatch[1];
-      targetObject.u = unitMatch[2];
-      return targetObject;
-    } else if (targetObject.o) {
-      // Has an operator (+=, -=, *=)
-      targetObject.n = +str;
-      return targetObject;
-    } else if (isCol(str)) {
-      // Color string
-      targetObject.t = valueTypes.COLOR;
-      targetObject.d = convertColorStringValuesToRgbaArray(str);
-      return targetObject;
-    } else {
-      // Is a more complex string (generally svg coords, calc() or filters CSS values)
-      const matchedNumbers = str.match(digitWithExponentRgx);
-      targetObject.t = valueTypes.COMPLEX;
-      targetObject.d = matchedNumbers ? matchedNumbers.map(Number) : [];
-      targetObject.s = str.split(digitWithExponentRgx) || [];
-      return targetObject;
-    }
+  const setFromValue = (tween, value) => {
+    const { t, n, u, d } = decomposeRawValue(value);
+    // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
+    if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(d[i]) ? 0 : d[i]);
+    tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
   };
 
   /**
    * @param  {Tween} tween
-   * @param  {TweenDecomposedValue} targetObject
    * @return {TweenDecomposedValue}
    */
-  const decomposeTweenValue = (tween, targetObject) => {
-    targetObject.t = tween._valueType;
-    targetObject.n = tween._toNumber;
-    targetObject.u = tween._unit;
-    targetObject.o = null;
-    targetObject.d = cloneArray(tween._toNumbers);
-    targetObject.s = cloneArray(tween._strings);
-    return targetObject;
+  const decomposeTweenValue = tween => {
+    decomposedOriginalValue.t = tween._valueType;
+    decomposedOriginalValue.n = tween._toNumber;
+    decomposedOriginalValue.u = tween._unit;
+    decomposedOriginalValue.o = null;
+    decomposedOriginalValue.d = cloneArray(tween._toNumbers);
+    decomposedOriginalValue.s = cloneArray(tween._strings);
+    return decomposedOriginalValue;
   };
-
-  const decomposedOriginalValue = createDecomposedValueTargetObject();
 
   /**
    * @param  {Tween} tween
    * @param  {Number} progress
    * @param  {Number} precision
-   * @return {String}
+   * @param  {Boolean} [stringify]
+   * @return {String|undefined}
    */
-  const composeComplexValue = (tween, progress, precision) => {
+  const composeComplexValue = (tween, progress, precision, stringify = true) => {
     const mod = tween._modifier;
     const fn = tween._fromNumbers;
     const tn = tween._toNumbers;
+    const ns = tween._numbers;
+    const l = tn.length;
+    // Fill _numbers before the string so adapters read the numbers and skip the unused string.
+    // Fill _numbers for every tween, not only composed ones, so setters that read them still animate.
+    for (let j = 0; j < l; j++) {
+      ns[j] = /** @type {Number} */(mod(round$1(lerp$1(fn[j], tn[j], progress), precision)));
+    }
+    if (!stringify) return;
     const ts = tween._strings;
     let v = ts[0];
-    for (let j = 0, l = tn.length; j < l; j++) {
-      const n = /** @type {Number} */(mod(round$1(lerp$1(fn[j], tn[j], progress), precision)));
+    for (let j = 0; j < l; j++) {
+      const n = ns[j];
       const s = ts[j + 1];
       v += `${s ? n + s : n}`;
-      // Keep _numbers fresh for every tween, not only composed ones, so a non-composition setter that reads the lerped triplet such as three transformOrigin still animates.
-      // Potential optimization, skip the write when nothing reads it: if (hasComposition || tween._setter) tween._numbers[j] = n;
-      tween._numbers[j] = n;
     }
     return v;
   };
@@ -1661,7 +1937,54 @@
   
 
   /**
-   * @param  {Tickable} tickable
+   * Renders the tweens of an animation that all lerp a number into a JavaScript object, directly or through an adapter setter.
+   * @param  {Tween} tween
+   * @param  {Number} iterationTime
+   * @param  {Boolean} forcedRender
+   * @param  {Number} internalRender
+   * @param  {Boolean} hasSharedProgress
+   * @param  {Number} muteCallbacks
+   * @return {Number}
+   */
+  const renderSimpleTweens = (tween, iterationTime, forcedRender, internalRender, hasSharedProgress, muteCallbacks) => {
+    let hasRendered = 0;
+    let sharedProgress = NaN;
+    while (tween) {
+      const tweenCurrentTime = tween._currentTime;
+      const tweenChangeDuration = tween._changeDuration;
+      const tweenStartTime = tween._startTime;
+      // Test the general gate with no sibling, keyframe or override, DOM tween types stay on the general loop
+      // which rounds their values to the global precision.
+      // Keep the gate in this form, a rewrite of the walk cost 10 to 16 percent on one property updates.
+      if (forcedRender || (
+        (tweenCurrentTime !== tweenChangeDuration || iterationTime <= tweenStartTime + tweenChangeDuration) &&
+        (tweenCurrentTime !== 0 || iterationTime >= tweenStartTime)
+      )) {
+        const tweenNewTime = clamp$1(iterationTime - tweenStartTime, 0, tweenChangeDuration);
+        // Call a shared ease once per frame at the first rendered tween, NaN means not called yet.
+        // Call common eases directly, a cache check and update per tween costs more.
+        const tweenProgress = !hasSharedProgress ? tween._ease(tweenNewTime / tween._updateDuration) :
+          sharedProgress === sharedProgress ? sharedProgress : (sharedProgress = tween._ease(tweenNewTime / tween._updateDuration));
+        const value = /** @type {Number} */(tween._modifier(lerp$1(tween._fromNumber, tween._toNumber, tweenProgress)));
+        if (tween._composition !== compositionTypes.none) tween._number = value;
+        if (internalRender) {
+          tween._value = value;
+        } else {
+          // Move the tween time only with a write, an internal render composes a value without one.
+          // Write it in this branch, a test of internalRender on the walk branch cost 5 percent on timelines.
+          tween._currentTime = tweenNewTime;
+          if (tween._setter) tween._setter(tween.target, value, tween, muteCallbacks);
+          else tween.target[tween.property] = value;
+          hasRendered = 1;
+        }
+      }
+      tween = tween._next;
+    }
+    return hasRendered;
+  };
+
+  /**
+   * @param  {Timer} tickable
    * @param  {Number} time
    * @param  {Number} muteCallbacks
    * @param  {Number} internalRender
@@ -1671,9 +1994,9 @@
   const render = (tickable, time, muteCallbacks, internalRender, tickMode) => {
 
     const parent = tickable.parent;
-    const duration = tickable.duration;
+    const duration = tickable._duration;
     const completed = tickable.completed;
-    const iterationDuration = tickable.iterationDuration;
+    const iterationDuration = tickable._iterationDuration;
     const iterationCount = tickable.iterationCount;
     const _currentIteration = tickable._currentIteration;
     const _loopDelay = tickable._loopDelay;
@@ -1682,10 +2005,12 @@
     const _hasChildren = tickable._hasChildren;
     const tickableDelay = tickable._delay;
     const tickablePrevAbsoluteTime = tickable._currentTime; // TODO: rename ._currentTime to ._absoluteCurrentTime
-    const tickableEndTime = tickableDelay + iterationDuration;
-    const tickableAbsoluteTime = time - tickableDelay;
-    const tickablePrevTime = clamp$1(tickablePrevAbsoluteTime, -tickableDelay, duration);
-    const tickableCurrentTime = clamp$1(tickableAbsoluteTime, -tickableDelay, duration);
+    // Convert the time to a number here, so V8 keeps it unboxed. The parameter read as is cost 10 to 19 percent on looped and timeline frames in node.
+    const tickableAbsoluteTime = +time;
+    // Clamp at the start of a positive delay or at the animation start, so a seek reaches the start of an animation with a negative delay.
+    const tickableStartTime = tickableDelay > 0 ? -tickableDelay : 0;
+    const tickablePrevTime = clamp$1(tickablePrevAbsoluteTime, tickableStartTime, duration);
+    const tickableCurrentTime = clamp$1(tickableAbsoluteTime, tickableStartTime, duration);
     const deltaTime = tickableAbsoluteTime - tickablePrevAbsoluteTime;
     const isCurrentTimeAboveZero = tickableCurrentTime > 0;
     const isCurrentTimeEqualOrAboveDuration = tickableCurrentTime >= duration;
@@ -1701,13 +2026,17 @@
     // Execute the "expensive" iterations calculations only when necessary
     if (iterationCount > 1) {
       // bitwise NOT operator seems to be generally faster than Math.floor() across browsers
-      const period = iterationDuration + (isCurrentTimeEqualOrAboveDuration ? 0 : _loopDelay);
-      const currentIteration = ~~(tickableCurrentTime / period);
-      tickable._currentIteration = clamp$1(currentIteration, 0, iterationCount);
+      const period = iterationDuration + _loopDelay;
+      // Count a loop delay of a reversed timer with the next iteration, so it holds the start of that iteration like a backward playback.
+      const iterationProgress = (tickableCurrentTime + _reversed * _loopDelay) / period;
+      // Move the progress up by 1e-15 of its value, a few floating point steps, so a time at an iteration start that the division leaves below it starts that iteration at any iteration count.
+      // Stop at the last iteration, so a time that this moves to the end ends that iteration instead of starting one more.
+      const currentIteration = min(~~(iterationProgress + abs(iterationProgress) * 1e-15), iterationCount - 1);
       // Prevent the iteration count to go above the max iterations when reaching the end of the animation
-      if (isCurrentTimeEqualOrAboveDuration) tickable._currentIteration--;
+      tickable._currentIteration = isCurrentTimeEqualOrAboveDuration ? iterationCount - 1 : max(currentIteration, 0);
       isOdd = tickable._currentIteration % 2;
-      // Derive elapsed from the same `~~` truncation that gave currentIteration. Using `% period` here can disagree with `~~(/period)` under float drift at iteration boundaries and write the wrong end of the tween for one frame.
+      // Derive the elapsed time from the truncation that gave currentIteration,
+      // so a modulo under float drift at an iteration boundary cannot write the wrong end of the tween for one frame.
       iterationElapsedTime = tickableCurrentTime - currentIteration * period || 0;
     }
 
@@ -1715,47 +2044,59 @@
     const isReversed = _reversed ^ (_alternate && isOdd);
     const _ease = /** @type {Renderable} */(tickable)._ease;
     let iterationTime = isCurrentTimeEqualOrAboveDuration ? isReversed ? 0 : duration : isReversed ? iterationDuration - iterationElapsedTime : iterationElapsedTime;
-    if (_ease) iterationTime = iterationDuration * _ease(iterationTime / iterationDuration) || 0;
+    // Ease only a time inside the iteration, a symmetric ease would mirror a time that sits before the start during a delay.
+    if (_ease && iterationTime > 0 && iterationTime < iterationDuration) iterationTime = iterationDuration * _ease(iterationTime / iterationDuration) || 0;
     const isRunningBackwards = (parent ? parent.backwards : tickableAbsoluteTime < tickablePrevAbsoluteTime) ? !isReversed : !!isReversed;
 
     tickable._currentTime = tickableAbsoluteTime;
     tickable._iterationTime = iterationTime;
     tickable.backwards = isRunningBackwards;
 
-    if (isCurrentTimeAboveZero && !tickable.began) {
+    // Wait for parent.began before a child begins, so onBegin runs when the timeline starts after the child time passed zero.
+    if (isCurrentTimeAboveZero && !tickable.began && !(parent && !parent.began)) {
       tickable.began = true;
-      if (!muteCallbacks && !(parent && (isRunningBackwards || !parent.began))) {
-        tickable.onBegin(/** @type {CallbackArgument} */(tickable));
+      if (!muteCallbacks && !(parent && isRunningBackwards)) {
+        tickable.onBegin(tickable);
       }
-    } else if (tickableAbsoluteTime <= 0) {
+    } else if (tickableAbsoluteTime <= 0 && !_hasChildren) {
+      // Keep began on a timeline until its children rendered, so they run their callbacks on a move back to its start.
       tickable.began = false;
     }
 
     // Only triggers onLoop for tickable without children, otherwise call the the onLoop callback in the tick function
     // Make sure to trigger the onLoop before rendering to allow .refresh() to pickup the current values
     if (!muteCallbacks && !_hasChildren && isCurrentTimeAboveZero && tickable._currentIteration !== _currentIteration) {
-      tickable.onLoop(/** @type {CallbackArgument} */(tickable));
+      tickable.onLoop(tickable);
     }
 
+    // Render a timeline child from its offset instead of its delay so a seek covers the gap left by a truncated sibling.
+    const renderStartTime = parent ? tickableStartTime : 0;
+    const tickableLaterTime = tickableAbsoluteTime > tickablePrevAbsoluteTime ? tickableAbsoluteTime : tickablePrevAbsoluteTime;
+    const tickableEarlierTime = tickableAbsoluteTime < tickablePrevAbsoluteTime ? tickableAbsoluteTime : tickablePrevAbsoluteTime;
     if (
       forcedTick ||
-      tickMode === tickModes.AUTO && (
-        // Timeline children render from their offset instead of their delay so the gap left by a truncated sibling is covered on seek.
-        time >= (parent && tickableDelay > 0 ? 0 : tickableDelay) && time <= tickableEndTime || // Normal render
-        time <= tickableDelay && tickablePrevTime > tickableDelay || // Playhead is before the animation start time so make sure the animation is at its initial state
-        time >= tickableEndTime && tickablePrevTime !== duration // Playhead is after the animation end time so make sure the animation is at its end state
-      ) ||
-      iterationTime >= tickableEndTime && tickablePrevTime !== duration ||
-      // iterationTime is per-iteration, compared to the delay to catch a backward seek into a looped iteration's delay region. Exclude the final settled end, where iterationTime clamps to duration and would falsely match the delay region when the delay exceeds the duration.
-      iterationTime <= tickableDelay && tickablePrevTime > 0 && !isCurrentTimeEqualOrAboveDuration ||
-      time <= tickablePrevTime && tickablePrevTime === duration && completed || // Force a render if a seek occurs on an completed animation
-      isCurrentTimeEqualOrAboveDuration && !completed && isSetter // This prevents 0 duration tickables to be skipped
+      // Skip a move that stays before the start or past the end, it changes no value.
+      // Render the end also on a frame that the frame rate skips.
+      // Render a move back to the start on that frame too, the next update stays before the start and writes no value.
+      (tickMode === tickModes.AUTO || isCurrentTimeEqualOrAboveDuration || !isCurrentTimeAboveZero && tickablePrevTime > 0) &&
+      tickableLaterTime >= renderStartTime && tickableEarlierTime <= duration
     ) {
 
-      if (isCurrentTimeAboveZero) {
+      // Take the time of the frames that the frame rate skipped, so deltaTime counts from the previous update.
+      const tickableSkippedTime = tickable._skippedTime;
+      tickable._skippedTime = 0;
+      // Update on a move back to the start too, it writes the start values like a move past the end writes the end values.
+      const isPrevOrCurrentTimeAboveZero = isCurrentTimeAboveZero || tickablePrevTime > 0;
+
+      if (isPrevOrCurrentTimeAboveZero) {
         // Trigger onUpdate callback before rendering
-        tickable.computeDeltaTime(tickablePrevTime);
-        if (!muteCallbacks) tickable.onBeforeUpdate(/** @type {CallbackArgument} */(tickable));
+        tickable._deltaTime = tickableCurrentTime - tickablePrevTime + tickableSkippedTime;
+        // Skip the call while the slot still holds noop, a page with one real callback makes this call site polymorphic for every animation.
+        if (!muteCallbacks && tickable.onBeforeUpdate !== noop) {
+          tickable.onBeforeUpdate(tickable);
+          // Update the owners again, the callback can seek the timeline or another child.
+          if (parent) /** @type {Timeline} */(parent).updateTakeovers(tickable._offset + (time + tickableDelay) / tickable._speed);
+        }
       }
 
       // Start tweens rendering
@@ -1763,8 +2104,6 @@
 
         // Time has jumped more than globals.tickThreshold so consider this tick manual
         const forcedRender = forcedTick || (isRunningBackwards ? deltaTime * -1 : deltaTime) >= globals.tickThreshold;
-        // Round to match the precision of tween._absoluteStartTime so equal-time boundary checks compare cleanly without floating point drift from the unrounded _offset.
-        const absoluteTime = round$1(tickable._offset + (parent ? parent._offset : 0) + tickableDelay + iterationTime, 12);
 
         // Only Animation can have tweens, Timer returns undefined
         let tween = /** @type {Tween} */(/** @type {JSAnimation} */(tickable)._head);
@@ -1772,177 +2111,177 @@
         let tweenStyle;
         let tweenTargetTransforms;
         let tweenTargetTransformsProperties;
+        let tweenTargetTransformsStyle;
         let tweenTransformsNeedUpdate = 0;
+        // Call a shared ease once per frame instead of once per tween, at the first rendered tween,
+        // so a frame where every tween is gated never runs an ease with side effects.
+        const hasSharedProgress = /** @type {JSAnimation} */(tickable)._hasSharedProgress;
 
-        while (tween) {
+        // Take the short walk when every tween is simple so render skips the sibling gate and the value type switch.
+        if (/** @type {JSAnimation} */(tickable)._hasSimpleTweens) {
+          // Terser inlines a single call as an immediately called arrow, which made minified simple tween updates 2 to 8 percent slower.
+          hasRendered = /*#__NOINLINE__*/ renderSimpleTweens(tween, iterationTime, forcedRender, internalRender, hasSharedProgress, muteCallbacks);
+        } else {
 
-          const tweenComposition = tween._composition;
-          const tweenCurrentTime = tween._currentTime;
-          const tweenChangeDuration = tween._changeDuration;
-          const tweenAbsEndTime = tween._absoluteStartTime + tween._changeDuration;
-          const tweenNextRep = tween._nextRep;
-          const tweenPrevRep = tween._prevRep;
-          const tweenHasComposition = tweenComposition !== compositionTypes.none;
-          // The previous sibling stops writing at its truncated end, so this tween takes over the hold from that point.
-          const tweenPrevRepEndTime = tweenPrevRep ? tweenPrevRep._absoluteStartTime + tweenPrevRep._changeDuration : 0;
-          const tweenPrevRepIsCrossParent = tweenPrevRep && tweenPrevRep.parent !== tween.parent;
-          // Same parent keyframes take over at their own start, end plus delay equals the next start by construction.
-          // Cross parent siblings take over at their update start.
-          // Negative delay siblings take over at their own start instead.
-          const tweenNextRepTakeover = !tweenNextRep || tweenNextRep._isOverridden ? tweenAbsEndTime :
-            tweenNextRep.parent === tween.parent ? tweenAbsEndTime + tweenNextRep._delay :
-            tweenNextRep._absoluteStartTime < tweenNextRep._absoluteUpdateStartTime ? tweenNextRep._absoluteStartTime : tweenNextRep._absoluteUpdateStartTime;
+          let sharedProgress = NaN;
 
-          if ((forcedRender || (
-              // Tail keyframes always re-evaluate the gate so an earlier keyframe cannot leave the target stale by writing past its own range after a backward seek.
-              (tweenCurrentTime !== tweenChangeDuration || absoluteTime <= tweenNextRepTakeover ||
-              (tweenPrevRep && !tweenPrevRepIsCrossParent && (!tweenNextRep || tweenNextRep.parent !== tween.parent))) &&
-              // A cross parent tween re-renders its from value from the previous sibling truncated end so the handoff gap holds.
-              // A keyframe re-renders its from revert while the next keyframe time is stale so a backward jump over its range cannot leave the next value in place.
-              (tweenCurrentTime !== 0 || absoluteTime >= tween._absoluteStartTime ||
-              (tweenPrevRepIsCrossParent && !tween._hasFromValue && !tweenPrevRep._isOverridden && absoluteTime >= tweenPrevRepEndTime) ||
-              (tweenNextRep && !tweenNextRep._isOverridden && tweenNextRep.parent === tween.parent && tweenNextRep._currentTime !== 0 && iterationTime < tweenNextRep._startTime))
-            )) &&
-            // Non-first keyframes wait until the iteration reaches their own start before rendering, so the previous keyframe can handle the from-revert when scrubbed backward past this tween's range.
-            (!tweenPrevRep || tweenPrevRepIsCrossParent || iterationTime >= tween._startTime) &&
-            (!tweenHasComposition || (
-              !tween._isOverridden &&
-              (!tween._isOverlapped || absoluteTime <= tweenAbsEndTime) &&
-              // The next sibling owns the value past its takeover point, so yielding there keeps writes single owner in both directions.
-              (!tweenNextRep || tweenNextRep._isOverridden || absoluteTime <= tweenNextRepTakeover) &&
-              // The previous sibling owns the value up to its truncated end.
-              // Cross parent tweens take over the hold from that point, explicit from values wait for their own start.
-              (!tweenPrevRep || (tweenPrevRep._isOverridden || (!tweenPrevRepIsCrossParent ?
-                absoluteTime >= tweenPrevRepEndTime + tween._delay :
-                absoluteTime >= tween._absoluteStartTime || (!tween._hasFromValue && absoluteTime >= tweenPrevRepEndTime))))
-            ))
-          ) {
+          for (; tween; tween = tween._next) {
 
-            const tweenNewTime = tween._currentTime = clamp$1(iterationTime - tween._startTime, 0, tweenChangeDuration);
-            const tweenProgress = tween._ease(tweenNewTime / tween._updateDuration);
-            const tweenModifier = tween._modifier;
-            const tweenValueType = tween._valueType;
-            const tweenType = tween._tweenType;
-            const tweenIsObject = tweenType === tweenTypes.OBJECT;
-            const tweenIsNumber = tweenValueType === valueTypes.NUMBER;
-            // Only round the in-between frames values if the final value is a string. Object targets consume raw numbers, so rounding is dead work there.
-            const tweenPrecision = (tweenIsNumber && tweenIsObject) || tweenProgress === 0 || tweenProgress === 1 ? -1 : globals.precision;
-
-            // Recompose tween value
-            /** @type {String|Number} */
-            let value;
-            /** @type {Number} */
-            let number;
-
-            if (tweenIsNumber) {
-              value = number = /** @type {Number} */(tweenModifier(round$1(lerp$1(tween._fromNumber, tween._toNumber,  tweenProgress), tweenPrecision )));
-            } else if (tweenValueType === valueTypes.UNIT) {
-              // Rounding the values speed up string composition
-              number = /** @type {Number} */(tweenModifier(round$1(lerp$1(tween._fromNumber, tween._toNumber,  tweenProgress), tweenPrecision)));
-              value = `${number}${tween._unit}`;
-            } else if (tweenValueType === valueTypes.COLOR) {
-              const ns = tween._numbers;
-              const fn = tween._fromNumbers;
-              const tn = tween._toNumbers;
-              const omt = 1 - tweenProgress;
-              const fr = fn[0], fg = fn[1], fb = fn[2];
-              const tr = tn[0], tg = tn[1], tb = tn[2];
-              // RGB channels lerp in pseudo-linear space (square inputs, sqrt result) to approximate gamma-correct blending.
-              // See https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-24-importance-being-linear.
-              ns[0] = /** @type {Number} */(tweenModifier(Math.sqrt(fr * fr * omt + tr * tr * tweenProgress)));
-              ns[1] = /** @type {Number} */(tweenModifier(Math.sqrt(fg * fg * omt + tg * tg * tweenProgress)));
-              ns[2] = /** @type {Number} */(tweenModifier(Math.sqrt(fb * fb * omt + tb * tb * tweenProgress)));
-              ns[3] = /** @type {Number} */(tweenModifier(lerp$1(fn[3], tn[3], tweenProgress)));
-              // The rgba string is built only for the dispatch path or the internalRender composition tick (setters handles the color comp)
-              if (!tween._setter || internalRender) {
-                value = `rgba(${round$1(ns[0], 0)},${round$1(ns[1], 0)},${round$1(ns[2], 0)},${ns[3]})`;
-              }
-            } else if (tweenValueType === valueTypes.COMPLEX) {
-              value = composeComplexValue(tween, tweenProgress, tweenPrecision);
+            // Skip a tween that does not own its property, composition decides the animation and the iteration time decides the keyframe.
+            // Compose the value of every tween on an internal render.
+            if (!internalRender && (tween._isOverridden || iterationTime < tween._keyStart || iterationTime >= tween._keyEnd)) {
+              // Set NaN so the tween writes its value when it owns the property again, another tween writes it meanwhile.
+              // A flag field tested in both walks cost 3 percent on replace updates, NaN costs nothing in the time compare.
+              tween._currentTime = NaN;
+              continue;
             }
 
-            // For additive tweens and Animatables
-            if (tweenHasComposition) {
-              tween._number = number;
-            }
+            const tweenComposition = tween._composition;
+            const tweenHasComposition = tweenComposition !== compositionTypes.none;
+            const tweenTimeFromStart = iterationTime - tween._startTime;
+            const tweenNewTime = clamp$1(tweenTimeFromStart, 0, tween._changeDuration);
 
-            if (!internalRender && tweenComposition !== compositionTypes.blend) {
+            // Skip a value that is already on the target, and write the from value of a tween that sits on its start.
+            // A broader write clause cost 23 percent on color updates.
+            if (internalRender || forcedRender || tweenNewTime !== tween._currentTime || tweenTimeFromStart === 0) {
 
-              const tweenProperty = tween.property;
-              tweenTarget = tween.target;
+              if (!internalRender) tween._currentTime = tweenNewTime;
+              // Call a shared ease once per frame at the first rendered tween, NaN means not called yet.
+              // Call common eases directly, a cache check and update per tween costs more.
+              const tweenProgress = !hasSharedProgress ? tween._ease(tweenNewTime / tween._updateDuration) :
+                sharedProgress === sharedProgress ? sharedProgress : (sharedProgress = tween._ease(tweenNewTime / tween._updateDuration));
+              const tweenModifier = tween._modifier;
+              const tweenValueType = tween._valueType;
+              const tweenType = tween._tweenType;
+              const tweenIsObject = tweenType === tweenTypes.OBJECT;
+              const tweenIsNumber = tweenValueType === valueTypes.NUMBER;
+              // Only round the in-between frames values if the final value is a string
+              // Object targets use the raw numbers, so rounding them is wasted work.
+              const tweenPrecision = (tweenIsNumber && tweenIsObject) || tweenProgress === 0 || tweenProgress === 1 ? -1 : globals.precision;
 
-              if (tween._setter) {
-                tween._setter(tweenTarget, number, tween);
-              } else if (tweenIsObject) {
-                tweenTarget[tweenProperty] = value;
-              } else if (tweenType === tweenTypes.ATTRIBUTE) {
-                /** @type {DOMTarget} */(tweenTarget).setAttribute(tweenProperty, /** @type {String} */(value));
-              } else {
-                tweenStyle = /** @type {DOMTarget} */(tweenTarget).style;
-                if (tweenType === tweenTypes.TRANSFORM) {
-                  if (tweenTarget !== tweenTargetTransforms) {
-                    tweenTargetTransforms = tweenTarget;
-                    // NOTE: Referencing the cachedTransforms in the tween property directly can be a little bit faster but appears to increase memory usage.
-                    tweenTargetTransformsProperties = tweenTarget[transformsSymbol];
-                  }
-                  tweenTargetTransformsProperties[tweenProperty] = value;
-                  tweenTransformsNeedUpdate = 1;
-                } else if (tweenType === tweenTypes.CSS) {
-                  tweenStyle[tweenProperty] = value;
-                } else if (tweenType === tweenTypes.CSS_VAR) {
-                  tweenStyle.setProperty(tweenProperty,/** @type {String} */(value));
+              // Recompose tween value
+              /** @type {String|Number} */
+              let value;
+              /** @type {Number} */
+              let number;
+
+              if (tweenIsNumber) {
+                value = number = /** @type {Number} */(tweenModifier(round$1(lerp$1(tween._fromNumber, tween._toNumber,  tweenProgress), tweenPrecision )));
+              } else if (tweenValueType === valueTypes.UNIT) {
+                // Rounding the values speed up string composition
+                number = /** @type {Number} */(tweenModifier(round$1(lerp$1(tween._fromNumber, tween._toNumber,  tweenProgress), tweenPrecision)));
+                value = `${number}${tween._unit}`;
+              } else if (tweenValueType === valueTypes.COLOR) {
+                const tweenNumbers = tween._numbers;
+                const tweenFromNumbers = tween._fromNumbers;
+                const tweenToNumbers = tween._toNumbers;
+                const tweenRemaining = 1 - tweenProgress;
+                const fromRed = tweenFromNumbers[0], fromGreen = tweenFromNumbers[1], fromBlue = tweenFromNumbers[2];
+                const toRed = tweenToNumbers[0], toGreen = tweenToNumbers[1], toBlue = tweenToNumbers[2];
+                // Lerp the RGB channels in pseudo linear space, square the inputs and take the square root of the result.
+                // See https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-24-importance-being-linear.
+                tweenNumbers[0] = /** @type {Number} */(tweenModifier(Math.sqrt(fromRed * fromRed * tweenRemaining + toRed * toRed * tweenProgress)));
+                tweenNumbers[1] = /** @type {Number} */(tweenModifier(Math.sqrt(fromGreen * fromGreen * tweenRemaining + toGreen * toGreen * tweenProgress)));
+                tweenNumbers[2] = /** @type {Number} */(tweenModifier(Math.sqrt(fromBlue * fromBlue * tweenRemaining + toBlue * toBlue * tweenProgress)));
+                tweenNumbers[3] = /** @type {Number} */(tweenModifier(lerp$1(tweenFromNumbers[3], tweenToNumbers[3], tweenProgress)));
+                // Build the rgba string only for the dispatch path or an internal render, a setter composes the color from _numbers.
+                if (!tween._setter || internalRender) {
+                  value = `rgba(${round$1(tweenNumbers[0], 0)},${round$1(tweenNumbers[1], 0)},${round$1(tweenNumbers[2], 0)},${tweenNumbers[3]})`;
                 }
+              } else if (tweenValueType === valueTypes.COMPLEX) {
+                // Build the text only when it is used so an adapter that reads _numbers skips the string formatting.
+                value = composeComplexValue(tween, tweenProgress, tweenPrecision, !tween._setter || !!internalRender || tweenComposition === compositionTypes.blend);
               }
 
-              if (isCurrentTimeAboveZero) hasRendered = 1;
+              // For additive tweens and Animatables
+              if (tweenHasComposition) {
+                tween._number = number;
+              }
 
-            } else {
-              // Used for composing timeline tweens without having to do a real render
-              tween._value = value;
+              if (!internalRender && tweenComposition !== compositionTypes.blend) {
+
+                const tweenProperty = tween.property;
+                tweenTarget = tween.target;
+
+                if (tween._setter) {
+                  tween._setter(tweenTarget, number, tween, muteCallbacks);
+                } else if (tweenIsObject) {
+                  tweenTarget[tweenProperty] = value;
+                } else if (tweenType === tweenTypes.ATTRIBUTE) {
+                  /** @type {DOMTarget} */(tweenTarget).setAttribute(tweenProperty, /** @type {String} */(value));
+                } else {
+                  tweenStyle = /** @type {DOMTarget} */(tweenTarget).style;
+                  if (tweenType === tweenTypes.TRANSFORM) {
+                    if (tweenTarget !== tweenTargetTransforms) {
+                      // Flush the previous target here and once after the loop, so each target builds its transform string once per frame without a per tween flag.
+                      if (tweenTransformsNeedUpdate) {
+                        tweenTargetTransformsStyle.transform = buildTransformString(tweenTargetTransformsProperties);
+                        tweenTransformsNeedUpdate = 0;
+                      }
+                      tweenTargetTransforms = tweenTarget;
+                      tweenTargetTransformsStyle = tweenStyle;
+                      // NOTE: Referencing the cachedTransforms in the tween property directly can be a little bit faster but appears to increase memory usage.
+                      tweenTargetTransformsProperties = tweenTarget[transformsSymbol];
+                    }
+                    tweenTargetTransformsProperties[tweenProperty] = value;
+                    tweenTransformsNeedUpdate = 1;
+                  } else if (tweenType === tweenTypes.CSS) {
+                    tweenStyle[tweenProperty] = value;
+                  } else if (tweenType === tweenTypes.CSS_VAR) {
+                    tweenStyle.setProperty(tweenProperty,/** @type {String} */(value));
+                  }
+                }
+
+                hasRendered = 1;
+
+              } else {
+                // Used for composing timeline tweens without having to do a real render
+                tween._value = value;
+              }
+
             }
-
-          } else if (tweenCurrentTime && tweenPrevRep && !tweenPrevRepIsCrossParent && iterationTime < tween._startTime) {
-            // Mark the keyframe as reverted when the playhead moves before its start, the previous keyframe owns the from revert and writes it once.
-            tween._currentTime = 0;
           }
 
-          if (tweenTransformsNeedUpdate && tween._renderTransforms) {
-            tweenStyle.transform = buildTransformString(tweenTargetTransformsProperties);
-            tweenTransformsNeedUpdate = 0;
-          }
-
-          tween = tween._next;
+          if (tweenTransformsNeedUpdate) tweenTargetTransformsStyle.transform = buildTransformString(tweenTargetTransformsProperties);
         }
 
-        if (!muteCallbacks && hasRendered) {
+        // Clear hasRendered on a move that stays at or before the start, it calls no onRender.
+        // Clear it here, a test of the flag in each walk cost 1 percent on one property updates.
+        if (!isPrevOrCurrentTimeAboveZero) hasRendered = 0;
+        // Same noop test as onBeforeUpdate, one real callback on the page makes this call site polymorphic.
+        if (!muteCallbacks && hasRendered && /** @type {JSAnimation} */(tickable).onRender !== noop) {
           /** @type {JSAnimation} */(tickable).onRender(/** @type {JSAnimation} */(tickable));
         }
       }
 
-      if (!muteCallbacks && isCurrentTimeAboveZero) {
-        tickable.onUpdate(/** @type {CallbackArgument} */(tickable));
+      // Same noop test as onBeforeUpdate, one real callback on the page makes this call site polymorphic.
+      if (!muteCallbacks && isPrevOrCurrentTimeAboveZero && tickable.onUpdate !== noop) {
+        tickable.onUpdate(tickable);
       }
 
+    } else if (tickMode === tickModes.NONE) {
+      // Count the time of a frame that the frame rate skips above zero, a frame at or before the start begins the count again.
+      tickable._skippedTime = isCurrentTimeAboveZero ? tickable._skippedTime + tickableCurrentTime - tickablePrevTime : 0;
     }
 
     // End tweens rendering
 
     // Handle setters on timeline differently and allow re-trigering the onComplete callback when seeking backwards
     if (parent && isSetter) {
-      if (!muteCallbacks && (
+      if (
         // (tickableAbsoluteTime > 0 instead) of (tickableAbsoluteTime >= duration) to prevent floating point precision issues
         // see: https://github.com/juliangarnier/anime/issues/1088
-        (parent.began && !isRunningBackwards && tickableAbsoluteTime > 0 && !completed) ||
-        (isRunningBackwards && tickableAbsoluteTime <= minValue && completed)
-      )) {
-        tickable.onComplete(/** @type {CallbackArgument} */(tickable));
+        parent.began && completed === isRunningBackwards &&
+        (isRunningBackwards ? tickableAbsoluteTime <= minValue : tickableAbsoluteTime > 0)
+      ) {
+        if (!muteCallbacks) tickable.onComplete(tickable);
         tickable.completed = !isRunningBackwards;
       }
     // If currentTime is both above 0 and at least equals to duration, handles normal onComplete or infinite loops
     } else if (isCurrentTimeAboveZero && isCurrentTimeEqualOrAboveDuration) {
       if (iterationCount === Infinity) {
         // Offset the tickable _startTime with its duration to reset _currentTime to 0 and continue the infinite timer
-        tickable._startTime += tickable.duration;
+        tickable._startTime += tickable._duration;
       } else if (tickable._currentIteration >= iterationCount - 1) {
         // By setting paused to true, we tell the engine loop to not render this tickable and removes it from the list on the next tick
         tickable.paused = true;
@@ -1950,8 +2289,8 @@
           // If the tickable has children, triggers onComplete() only when all children have completed in the tick function
           tickable.completed = true;
           if (!muteCallbacks && !(parent && (isRunningBackwards || !parent.began))) {
-            tickable.onComplete(/** @type {CallbackArgument} */(tickable));
-            tickable._resolve(/** @type {CallbackArgument} */(tickable));
+            tickable.onComplete(tickable);
+            tickable._resolve(tickable);
           }
         }
       }
@@ -1965,7 +2304,7 @@
   };
 
   /**
-   * @param  {Tickable} tickable
+   * @param  {Timer} tickable
    * @param  {Number} time
    * @param  {Number} muteCallbacks
    * @param  {Number} internalRender
@@ -1973,67 +2312,152 @@
    * @return {void}
    */
   const tick = (tickable, time, muteCallbacks, internalRender, tickMode) => {
-    const _currentIteration = tickable._currentIteration;
+    // Keep tick small so V8 inlines it, the timeline code inside it cost 10 percent on one property updates.
+    const previousIteration = tickable._currentIteration;
     render(tickable, time, muteCallbacks, internalRender, tickMode);
-    if (tickable._hasChildren) {
-      const tl = /** @type {Timeline} */(tickable);
-      const tlIsRunningBackwards = tl.backwards;
-      const tlChildrenTime = internalRender ? time : tl._iterationTime;
-      const tlCildrenTickTime = now();
+    if (tickable._hasChildren) /** @type {Timeline} */(tickable).renderChildren(time, muteCallbacks, internalRender, tickMode, previousIteration);
+  };
 
-      let tlChildrenHasRendered = 0;
-      let tlChildrenHaveCompleted = true;
+  /**
+   * Composes the value of a tween at a progress into _value like render, without a write to its target.
+   * @param  {Tween} tween
+   * @param  {Number} progress
+   * @return {String|Number}
+   */
+  const composeTweenValue = (tween, progress) => {
+    const modifier = tween._modifier;
+    const valueType = tween._valueType;
+    const isNumber = valueType === valueTypes.NUMBER;
+    const precision = (isNumber && tween._tweenType === tweenTypes.OBJECT) || progress === 0 || progress === 1 ? -1 : globals.precision;
+    if (valueType === valueTypes.COMPLEX) return tween._value = composeComplexValue(tween, progress, precision);
+    if (valueType === valueTypes.COLOR) {
+      const fromNumbers = tween._fromNumbers;
+      const toNumbers = tween._toNumbers;
+      const channel = (/** @type {Number} */i) => round$1(/** @type {Number} */(modifier(Math.sqrt(fromNumbers[i] * fromNumbers[i] * (1 - progress) + toNumbers[i] * toNumbers[i] * progress))), 0);
+      return tween._value = `rgba(${channel(0)},${channel(1)},${channel(2)},${modifier(lerp$1(fromNumbers[3], toNumbers[3], progress))})`;
+    }
+    const number = modifier(round$1(lerp$1(tween._fromNumber, tween._toNumber, progress), precision));
+    return tween._value = isNumber ? number : `${number}${tween._unit}`;
+  };
 
-      // If the timeline has looped forward, we need to manually triggers children skipped callbacks
-      if (!internalRender && tl._currentIteration !== _currentIteration) {
-        const tlIterationDuration = tl.iterationDuration;
-        forEachChildren(tl, (/** @type {JSAnimation} */child) => {
-          if (!tlIsRunningBackwards) {
-            // Force an internal render to trigger the callbacks if the child has not completed on loop
-            if (!child.completed && !child.backwards && child._currentTime < child.iterationDuration) {
-              render(child, tlIterationDuration, muteCallbacks, 1, tickModes.FORCE);
-            }
-            // Reset their began and completed flags to allow retrigering callbacks on the next iteration
-            child.began = false;
-            child.completed = false;
-          } else {
-            const childDuration = child.duration;
-            const childStartTime = child._offset + child._delay;
-            const childEndTime = childStartTime + childDuration;
-            // Triggers the onComplete callback on reverse for children on the edges of the timeline
-            if (!muteCallbacks && childDuration <= minValue && (!childStartTime || childEndTime === tlIterationDuration)) {
-              child.onComplete(child);
-            }
-          }
-        });
-        if (!muteCallbacks) tl.onLoop(/** @type {CallbackArgument} */(tl));
+  
+
+  // Hold lookups for proxies that return new lookups per read and for copies that forward to a target.
+  // A WeakMap for all targets slowed setup and render, so only those keep their lookups here.
+  /** @type {WeakMap<Target, TweenLookups>} */
+  const proxyLookups = new WeakMap();
+
+  /**
+   * @param  {Target} target
+   * @return {TweenLookups}
+   */
+  const getReplaceLookups = target => {
+    const lookups = target[replaceLookupsSymbol];
+    // A spread, Object.assign, or prototype copy carries the lookups or proxy marker of its source.
+    // The owner and WeakMap checks cost less setup time than a non-enumerable defineProperty.
+    if (lookups !== true && lookups[lookupsOwnerSymbol] === target) return lookups;
+    // Copies and proxies never write the slot, a forwarding proxy would replace the lookups of its target.
+    // Each keeps its own apart, as 4.5 kept every object apart.
+    let own = proxyLookups.get(target);
+    if (!own) proxyLookups.set(target, own = Object.create(null));
+    return own;
+  };
+
+  // Promote to a Set at 128 items, the linear scan benchmarks faster than Set lookups below that.
+  const dedupeSetThreshold = 128;
+
+  /**
+   * @param  {DOMTargetsParam|TargetsParam} v
+   * @return {NodeList|HTMLCollection}
+   */
+  function getNodeList(v) {
+    const n = isStr(v) ? scope.root.querySelectorAll(v) : v;
+    if (n instanceof NodeList || n instanceof HTMLCollection) return n;
+  }
+
+  /**
+   * @overload
+   * @param  {DOMTargetsParam} targets
+   * @return {DOMTargetsArray}
+   *
+   * @overload
+   * @param  {JSTargetsParam} targets
+   * @return {JSTargetsArray}
+   *
+   * @overload
+   * @param  {TargetsParam} targets
+   * @return {TargetsArray}
+   *
+   * @param  {DOMTargetsParam|JSTargetsParam|TargetsParam} targets
+   */
+  function parseTargets(targets) {
+    if (isNil(targets)) return /** @type {TargetsArray} */([]);
+    if (!isBrowser) return /** @type {JSTargetsArray} */(isArr(targets) && targets.flat(Infinity) || [targets]);
+    if (isArr(targets)) {
+      const flattened = /** @type {TargetSelector[]} */(targets.flat(Infinity));
+      /** @type {TargetsArray} */
+      const parsed = [];
+      // Dedupe by identity, promote to a Set past dedupeSetThreshold so large lists stay linear.
+      /** @type {Set<Target>|null} */
+      let seen = null;
+      for (let i = 0, l = flattened.length; i < l; i++) {
+        const item = flattened[i];
+        const nodeList = getNodeList(item);
+        for (let j = 0, jl = nodeList ? nodeList.length : 1; j < jl; j++) {
+          const target = /** @type {Target} */(nodeList ? nodeList[j] : item);
+          if (isNil(target) || (seen ? seen.has(target) : parsed.includes(target))) continue;
+          parsed.push(target);
+          if (seen) seen.add(target);
+          else if (parsed.length > dedupeSetThreshold) seen = new Set(parsed);
+        }
       }
+      return parsed;
+    }
+    const nodeList = getNodeList(targets);
+    if (nodeList) return /** @type {DOMTargetsArray} */(Array.from(nodeList));
+    return /** @type {TargetsArray} */([targets]);
+  }
 
-      forEachChildren(tl, (/** @type {JSAnimation} */child) => {
-        const childTime = round$1((tlChildrenTime - child._offset) * child._speed, 12); // Rounding is needed when using seconds
-        // Skip past-end siblings on backward iteration so their progress=1 to-values don't render last and overwrite the active sibling's write. Compare against _delay + duration so children with a normalized delay are not skipped while still inside their active range.
-        if (tlIsRunningBackwards && childTime > child._delay + child.duration) return;
-        const childTickMode = child._fps < tl._fps ? child.requestTick(tlCildrenTickTime) : tickMode;
-        tlChildrenHasRendered += render(child, childTime, muteCallbacks, internalRender, childTickMode);
-        if (!child.completed && tlChildrenHaveCompleted) tlChildrenHaveCompleted = false;
-      }, tlIsRunningBackwards);
-
-      // Renders on timeline are triggered by its children so it needs to be set after rendering the children
-      if (!muteCallbacks && tlChildrenHasRendered) tl.onRender(/** @type {CallbackArgument} */(tl));
-      // Triggers the timeline onComplete() once all chindren all completed and the current time has reached the end
-      if ((tlChildrenHaveCompleted || tlIsRunningBackwards) && tl._currentTime >= tl.duration) {
-        // Make sure the paused flag is false in case it has been skipped in the render function
-        tl.paused = true;
-        if (!tl.completed) {
-          tl.completed = true;
-          if (!muteCallbacks) {
-            tl.onComplete(/** @type {CallbackArgument} */(tl));
-            tl._resolve(/** @type {CallbackArgument} */(tl));
-          }
+  /**
+   * @overload
+   * @param  {DOMTargetsParam} targets
+   * @return {DOMTargetsArray}
+   *
+   * @overload
+   * @param  {JSTargetsParam} targets
+   * @return {JSTargetsArray}
+   *
+   * @overload
+   * @param  {TargetsParam} targets
+   * @return {TargetsArray}
+   *
+   * @param  {DOMTargetsParam|JSTargetsParam|TargetsParam} targets
+   */
+  function registerTargets(targets) {
+    const parsedTargetsArray = parseTargets(targets);
+    for (let i = 0, l = parsedTargetsArray.length; i < l; i++) {
+      const target = parsedTargetsArray[i];
+      if (!target[replaceLookupsSymbol]) {
+        // Create lookups without a prototype so a property name like toString reads no inherited value.
+        /** @type {TweenLookups} */
+        const lookups = Object.create(null);
+        lookups[lookupsOwnerSymbol] = target;
+        target[replaceLookupsSymbol] = lookups;
+        if (target[replaceLookupsSymbol] !== lookups) {
+          target[replaceLookupsSymbol] = true;
+          proxyLookups.set(target, lookups);
+        }
+        const isSvgType = isSvg(target);
+        const isDom = /** @type {DOMTarget} */(target).nodeType || isSvgType;
+        if (isDom) {
+          target[isDomSymbol] = true;
+          target[isSvgSymbol] = isSvgType;
+          target[transformsSymbol] = {};
         }
       }
     }
-  };
+    return parsedTargetsArray;
+  }
 
   
 
@@ -2057,14 +2481,7 @@
       // but properties like "baseFrequency" should stay in lowerCamelCase
       (tweenType === tweenTypes.ATTRIBUTE && (isSvg(target) && propertyName in /** @type {DOMTarget} */(target).style))
     ) {
-      const cachedPropertyName = propertyNamesCache[propertyName];
-      if (cachedPropertyName) {
-        return cachedPropertyName;
-      } else {
-        const lowerCaseName = propertyName ? toLowerCase(propertyName) : propertyName;
-        propertyNamesCache[propertyName] = lowerCaseName;
-        return lowerCaseName;
-      }
+      return propertyNamesCache[propertyName] || (propertyNamesCache[propertyName] = toLowerCase(propertyName));
     } else {
       return propertyName;
     }
@@ -2083,59 +2500,67 @@
     } else {
       const animation = /** @type {JSAnimation} */(renderable);
       animation.pause();
+      // Restore each property from its first tween, later keyframes do not hold its original value.
+      /** @type {Tween|null} */
+      let previousTween = null;
       forEachChildren(animation, (/** @type {Tween} */tween) => {
+        // A muted tween never wrote its target, so there is nothing to restore.
+        if (tween._composition === compositionTypes.muted) return;
         const tweenProperty = tween.property;
         const tweenTarget = tween.target;
-        const tweenType = tween._tweenType;
-        const originalInlinedValue = tween._inlineValue;
-        const tweenHadNoInlineValue = isNil(originalInlinedValue) || originalInlinedValue === emptyString;
-        if (tween._setter) {
-          if (!inlineStylesOnly && !tweenHadNoInlineValue) {
-            // Re-seed the original value to the _number / _numbers props so the setter can write the original state instead of re-applying the current frame.
-            decomposeRawValue(originalInlinedValue, decomposedOriginalValue);
-            if (decomposedOriginalValue.d) {
-              const src = decomposedOriginalValue.d;
-              const dst = tween._numbers;
-              for (let i = 0, l = src.length; i < l; i++) dst[i] = src[i];
+        const restoresProperty = !previousTween || tweenTarget !== previousTween.target || tweenProperty !== previousTween.property;
+        previousTween = tween;
+        if (restoresProperty) {
+          const tweenType = tween._tweenType;
+          const originalInlinedValue = tween._inlineValue;
+          const tweenHadNoInlineValue = originalInlinedValue === noOriginalValueSymbol || isNil(originalInlinedValue) || originalInlinedValue === emptyString;
+          if (tween._setter) {
+            if (!inlineStylesOnly && !tweenHadNoInlineValue) {
+              // Re-seed the original value to the _number / _numbers props so the setter can write the original state instead of re-applying the current frame.
+              const { d, n } = decomposeRawValue(originalInlinedValue);
+              if (d) {
+                const numbers = tween._numbers;
+                for (let i = 0, l = d.length; i < l; i++) numbers[i] = d[i];
+              } else {
+                tween._number = n;
+              }
+              // Mute the write, the setter of a timer target seeks it.
+              tween._setter(tweenTarget, tween._number, tween, 1);
+            }
+          } else if (tweenType === tweenTypes.OBJECT) {
+            // Restore null and undefined on plain objects, only DOM styles treat them as missing values.
+            if (!inlineStylesOnly && originalInlinedValue !== noOriginalValueSymbol) {
+              tweenTarget[tweenProperty] = originalInlinedValue;
+            }
+          } else if (tweenTarget[isDomSymbol]) {
+            if (tweenType === tweenTypes.ATTRIBUTE) {
+              if (!inlineStylesOnly) {
+                if (tweenHadNoInlineValue) {
+                  /** @type {DOMTarget} */(tweenTarget).removeAttribute(tweenProperty);
+                } else {
+                  /** @type {DOMTarget} */(tweenTarget).setAttribute(tweenProperty, /** @type {String} */(originalInlinedValue));
+                }
+              }
             } else {
-              tween._number = decomposedOriginalValue.n;
-            }
-            tween._setter(tween.target, tween._number, tween);
-          }
-        } else if (tweenType === tweenTypes.OBJECT) {
-          if (!inlineStylesOnly && !tweenHadNoInlineValue) {
-            tweenTarget[tweenProperty] = originalInlinedValue;
-          }
-        } else if (tweenTarget[isDomSymbol]) {
-          if (tweenType === tweenTypes.ATTRIBUTE) {
-            if (!inlineStylesOnly) {
-              if (tweenHadNoInlineValue) {
-                /** @type {DOMTarget} */(tweenTarget).removeAttribute(tweenProperty);
-              } else {
-                /** @type {DOMTarget} */(tweenTarget).setAttribute(tweenProperty, /** @type {String} */(originalInlinedValue));
-              }
-            }
-          } else {
-            const targetStyle = /** @type {DOMTarget} */(tweenTarget).style;
-            if (tweenType === tweenTypes.TRANSFORM) {
-              const cachedTransforms = tweenTarget[transformsSymbol];
-              if (tweenHadNoInlineValue) {
-                delete cachedTransforms[tweenProperty];
-              } else {
-                cachedTransforms[tweenProperty] = originalInlinedValue;
-              }
-              if (tween._renderTransforms) {
+              const targetStyle = /** @type {DOMTarget} */(tweenTarget).style;
+              if (tweenType === tweenTypes.TRANSFORM) {
+                const cachedTransforms = tweenTarget[transformsSymbol];
+                if (tweenHadNoInlineValue) {
+                  delete cachedTransforms[tweenProperty];
+                } else {
+                  cachedTransforms[tweenProperty] = originalInlinedValue;
+                }
                 if (!Object.keys(cachedTransforms).length) {
                   targetStyle.removeProperty('transform');
                 } else {
                   targetStyle.transform = buildTransformString(cachedTransforms);
                 }
-              }
-            } else {
-              if (tweenHadNoInlineValue) {
-                targetStyle.removeProperty(toLowerCase(tweenProperty));
               } else {
-                targetStyle[tweenProperty] = originalInlinedValue;
+                if (tweenHadNoInlineValue) {
+                  targetStyle.removeProperty(toLowerCase(tweenProperty));
+                } else {
+                  targetStyle[tweenProperty] = originalInlinedValue;
+                }
               }
             }
           }
@@ -2168,18 +2593,20 @@
 
     /** @param {Number} [initTime] */
     constructor(initTime = 0) {
+      // Start _deltaTime as negative zero so V8 stores it as a double, then reset it to zero, see the Timer constructor.
       /** @type {Number} */
-      this.deltaTime = 0;
+      this._deltaTime = -0;
+      this._deltaTime = 0;
       /** @type {Number} */
       this._currentTime = initTime;
       /** @type {Number} */
       this._lastTickTime = initTime;
       /** @type {Number} */
       this._startTime = initTime;
+      // Start _skippedTime as negative zero so V8 stores it as a double, a timer then keeps its class at its first decimal time.
       /** @type {Number} */
-      this._lastTime = initTime;
-      /** @type {Number} */
-      this._frameDuration = K / maxFps;
+      this._skippedTime = -0;
+      this._skippedTime = 0;
       /** @type {Number} */
       this._fps = maxFps;
       /** @type {Number} */
@@ -2192,6 +2619,10 @@
       this._tail = null;
     }
 
+    get deltaTime() {
+      return fromMs(this._deltaTime);
+    }
+
     get fps() {
       return this._fps;
     }
@@ -2199,10 +2630,8 @@
     set fps(frameRate) {
       const fr = +frameRate;
       const fps = fr < minValue ? minValue : fr;
-      const frameDuration = K / fps;
       if (fps > defaults.frameRate) defaults.frameRate = fps;
       this._fps = fps;
-      this._frameDuration = frameDuration;
     }
 
     get speed() {
@@ -2216,104 +2645,160 @@
 
     /**
      * @param  {Number} time
+     * @param  {Number} [period] The time since the previous frame of the display
      * @return {tickModes}
      */
-    requestTick(time) {
-      const frameDuration = this._frameDuration;
+    requestTick(time, period = K / this._fps) {
+      const frameDuration = K / this._fps;
       const elapsed = time - this._lastTickTime;
-      const scaled = frameDuration * .25;
-      const tolerance = scaled < 4 ? scaled : 4;
-      // Tolerance prevents dropping frames that arrive a bit early due to RAF jitter
-      // typically <= ~25% of frame duration and capped at 4ms so it doesn't dominate at high fps.
-      // e.g. at 60fps (frameDuration=16.667ms) a frame arriving after 15ms:
-      // - without tolerance: 15 < 16.667 -> skip
-      // - with tolerance: 15 + 4 >= 16.667 -> tick
+      // Tick the frame nearest to the next slot, a frame less than half a display frame before the slot is nearer than the frame after it.
+      // A display slower than the frame rate ticks each frame, a second call at the same time has no display frame and does not tick.
+      const tolerance = (period < frameDuration ? period : frameDuration) * .5;
       if (elapsed + tolerance < frameDuration) return tickModes.NONE;
-      this._lastTickTime = elapsed >= frameDuration ? time - (elapsed % frameDuration) : time;
+      // Move the slots back by the time an early frame comes before its slot, up to 1% of a frame, so a display up to 1% faster than the frame rate skips no frame.
+      const lead = clamp$1(frameDuration - elapsed, 0, frameDuration * .01);
+      // Keep the slots for a frame up to 1.5 tolerances late so the noise of a frame time loses no update, a larger factor gives two short intervals after a late frame.
+      const isNearSlot = elapsed < frameDuration + tolerance * 1.5;
+      // Move the slots by one frame of the frame rate, so a faster display keeps the frame rate.
+      // Start them at a later frame, so the stale slots of a timer that ran without a limit give no update right after it.
+      this._lastTickTime = isNearSlot ? this._lastTickTime + frameDuration - lead : time;
       return tickModes.AUTO;
     }
 
-    /**
-     * @param  {Number} time
-     * @return {Number}
-     */
-    computeDeltaTime(time) {
-      const delta = time - this._lastTime;
-      this.deltaTime = delta;
-      this._lastTime = time;
-      return delta;
-    }
-
   }
+
+  
+
+  /**
+   * @typedef AdditiveAnimation
+   * @property {Number} _duration
+   * @property {Number} _offset
+   * @property {Number} _delay
+   * @property {Tween} _head
+   * @property {Tween} _tail
+   * @property {Boolean} _hasSharedProgress
+   * @property {Boolean} _hasSimpleTweens
+   */
+
+  /** @type {Map<Target, Record<String, Tween>>} */
+  // Keep a Map and delete the entries by hand, a WeakMap made the blend update 10 percent slower.
+  const additiveLookups = new Map();
 
   const additive = {
     animation: null,
     update: noop,
   };
 
-  
-
-  /**
-   * @typedef AdditiveAnimation
-   * @property {Number} duration
-   * @property {Number} _offset
-   * @property {Number} _delay
-   * @property {Tween} _head
-   * @property {Tween} _tail
-   */
-
-  /**
-   * @param  {TweenAdditiveLookups} lookups
-   * @return {AdditiveAnimation}
-   */
-  const addAdditiveAnimation = lookups => {
-    let animation = additive.animation;
-    if (!animation) {
-      animation = {
-        duration: minValue,
-        computeDeltaTime: noop,
-        _offset: 0,
-        _delay: 0,
-        _head: null,
-        _tail: null,
-      };
-      additive.animation = animation;
-      additive.update = () => {
-        lookups.forEach(propertyAnimation => {
-          for (let propertyName in propertyAnimation) {
-            const tweens = propertyAnimation[propertyName];
-            const lookupTween = tweens._head;
-            if (lookupTween) {
-              const valueType = lookupTween._valueType;
-              const additiveValues = valueType === valueTypes.COMPLEX || valueType === valueTypes.COLOR ? cloneArray(lookupTween._fromNumbers) : null;
-              let additiveValue = lookupTween._fromNumber;
-              let tween = tweens._tail;
-              while (tween && tween !== lookupTween) {
-                if (additiveValues) {
-                  for (let i = 0, l = tween._numbers.length; i < l; i++) additiveValues[i] += tween._numbers[i];
-                } else {
-                  additiveValue += tween._number;
-                }
-                tween = tween._prevAdd;
-              }
-              lookupTween._toNumber = additiveValue;
-              lookupTween._toNumbers = additiveValues;
-            }
-          }
-        });
-        // TODO: Avoid polymorphism here, idealy the additive animation should be a regular animation with a higher priority in the render loop
-        render(animation, 1, 1, 0, tickModes.FORCE);
-      };
+  const updateAdditive = () => {
+    const animation = additive.animation;
+    for (let lookupTween = animation._head; lookupTween; lookupTween = lookupTween._next) {
+      const valueType = lookupTween._valueType;
+      // Reset _toNumbers of lookupTween in place so no array is allocated per blended property per frame.
+      const additiveValues = valueType === valueTypes.COMPLEX || valueType === valueTypes.COLOR ? lookupTween._toNumbers : null;
+      if (additiveValues) {
+        const fromNumbers = lookupTween._fromNumbers;
+        for (let i = 0, l = additiveValues.length; i < l; i++) additiveValues[i] = fromNumbers[i];
+      }
+      let additiveValue = lookupTween._fromNumber;
+      // Sum from the last added tween so floating point addition keeps its order.
+      for (let tween = lookupTween._prevSibling; tween; tween = tween._prevSibling) {
+        if (additiveValues) {
+          for (let i = 0, l = tween._numbers.length; i < l; i++) additiveValues[i] += tween._numbers[i];
+        } else {
+          additiveValue += tween._number;
+        }
+      }
+      lookupTween._toNumber = additiveValue;
     }
-    return animation;
+    // TODO: Avoid polymorphism here, idealy the additive animation should be a regular animation with a higher priority in the render loop
+    render(animation, 1, 1, 0, tickModes.FORCE);
+  };
+
+  /** @param {Tween} tween */
+  const addAdditiveTween = tween => {
+    let properties = additiveLookups.get(tween.target);
+    if (!properties) {
+      properties = {};
+      additiveLookups.set(tween.target, properties);
+    }
+    if (!additive.animation) additive.animation = {
+      _duration: minValue,
+      _offset: 0,
+      _delay: 0,
+      _head: null,
+      _tail: null,
+      // Blend tweens need the general loop and a progress per tween, so both render shortcuts stay off.
+      _hasSharedProgress: false,
+      _hasSimpleTweens: false,
+    };
+    /** @type {AdditiveAnimation} */
+    const animation = additive.animation;
+    let lookupTween = properties[tween.property];
+    if (!lookupTween) {
+      lookupTween = { ...tween };
+      lookupTween._composition = compositionTypes.replace;
+      lookupTween._updateDuration = minValue;
+      lookupTween._startTime = 0;
+      lookupTween._numbers = cloneArray(tween._fromNumbers);
+      lookupTween._number = 0;
+      lookupTween._next = null;
+      lookupTween._prev = null;
+      properties[tween.property] = lookupTween;
+      addChild(animation, lookupTween);
+    }
+
+    // Convert the values of TO to FROM and set TO to 0
+
+    const toNumber = tween._toNumber;
+    tween._fromNumber = lookupTween._fromNumber - toNumber;
+    tween._toNumber = 0;
+    tween._numbers = cloneArray(tween._fromNumbers);
+    tween._number = 0;
+    lookupTween._fromNumber = toNumber;
+
+    if (tween._toNumbers.length) {
+      const toNumbers = cloneArray(tween._toNumbers);
+      toNumbers.forEach((value, i) => {
+        tween._fromNumbers[i] = lookupTween._fromNumbers[i] - value;
+        tween._toNumbers[i] = 0;
+      });
+      lookupTween._fromNumbers = toNumbers;
+      // Allocate the blend output array once so updateAdditive does not clone _fromNumbers on every frame.
+      lookupTween._toNumbers = cloneArray(toNumbers);
+    }
+
+    // Link the blend tweens of a property from the last added to the first, the lookup tween heads the list.
+    // One link shared with the timeline owners keeps two fields off every tween, the update measured equal.
+    tween._prevSibling = lookupTween._prevSibling;
+    lookupTween._prevSibling = tween;
+    additive.update = updateAdditive;
+  };
+
+  /** @param {Tween} tween */
+  const removeAdditiveTween = tween => {
+    const properties = additiveLookups.get(tween.target);
+    const lookupTween = properties && properties[tween.property];
+    // Find the tween that links to this one, a tween that already left the list has none.
+    let linkingTween = lookupTween;
+    while (linkingTween && linkingTween._prevSibling !== tween) linkingTween = linkingTween._prevSibling;
+    if (!linkingTween) return;
+    linkingTween._prevSibling = tween._prevSibling;
+    tween._prevSibling = null;
+    if (!lookupTween._prevSibling) {
+      removeChild(additive.animation, lookupTween);
+      delete properties[tween.property];
+      if (!Object.keys(properties).length) additiveLookups.delete(tween.target);
+      if (!additive.animation._head) additive.update = noop;
+    }
   };
 
   
 
   
 
-  const engineTickMethod = /*#__PURE__*/ (() => isBrowser ? requestAnimationFrame : setImmediate)();
-  const engineCancelMethod = /*#__PURE__*/ (() => isBrowser ? cancelAnimationFrame : clearImmediate)();
+  /** @type {(callback: (timestamp?: Number) => void, delay?: Number) => Number|NodeJS.Timeout} */
+  const engineTickMethod = /*#__PURE__*/ (() => isBrowser ? requestAnimationFrame : setTimeout)();
+  const engineCancelMethod = /*#__PURE__*/ (() => isBrowser ? cancelAnimationFrame : clearTimeout)();
 
   class Engine extends Clock {
 
@@ -2324,28 +2809,38 @@
       this.pauseOnDocumentHidden = true;
       /** @type {DefaultsParams} */
       this.defaults = defaults;
-      // this.paused = isBrowser && doc.hidden ? true  : false;
-      this.paused = true;
-      /** @type {Number|NodeJS.Immediate} */
+      this.paused = false;
+      /** @type {Number|NodeJS.Timeout} */
       this.reqId = 0;
+      /** @type {Number} */
+      this._lastTime = initTime;
+      /** @type {Number} */
+      this._lastStartTime = initTime;
+      /** @type {Boolean} */
+      this._ticking = false;
     }
 
-    update() {
-      const time = this._currentTime = now();
-      if (this.requestTick(time)) {
-        this.computeDeltaTime(time);
-        const engineSpeed = this._speed;
+    /** @param {Number} [time] A timestamp of the performance.now() clock, like the one of requestAnimationFrame */
+    update(time = now()) {
+      const period = time - this._currentTime;
+      this._currentTime = time;
+      if (this.requestTick(time, period)) {
+        // Hold the timers that started from the host clock after the timestamp of this frame, so the frame does not move them back.
+        if (time < this._lastStartTime) holdLateTimers(time);
+        const engineDeltaTime = this._deltaTime = time - this._lastTime;
+        this._lastTime = time;
         const engineFps = this._fps;
+        this._ticking = true;
         let activeTickable = /** @type {Tickable} */(this._head);
         while (activeTickable) {
           const nextTickable = activeTickable._next;
           if (!activeTickable.paused) {
             tick(
               activeTickable,
-              (time - activeTickable._startTime) * activeTickable._speed * engineSpeed,
+              (time - activeTickable._startTime) * activeTickable._speed * this._speed,
               0, // !muteCallbacks
               0, // !internalRender
-              activeTickable._fps < engineFps ? activeTickable.requestTick(time) : tickModes.AUTO
+              activeTickable._fps < engineFps ? activeTickable.requestTick(time, engineDeltaTime) : tickModes.AUTO
             );
           } else {
             removeChild(this, activeTickable);
@@ -2358,26 +2853,27 @@
           activeTickable = nextTickable;
         }
         additive.update();
+        this._ticking = false;
       }
     }
 
     wake() {
-      if (this.useDefaultMainLoop && !this.reqId) {
-        // Imediatly request a tick to update engine._lastTickTime and get accurate offsetPosition calculation in timer.js
-        this.requestTick(now());
-        this.reqId = engineTickMethod(tickEngine);
+      if (this.useDefaultMainLoop && !this.reqId && !this.paused) {
+        // Immediately request a tick to update engine._lastTickTime and get accurate _offset calculation in timer.js
+        this.requestTick(this._currentTime = now());
+        this.reqId = engineTickMethod(wakeEngine);
       }
       return this;
     }
 
     pause() {
-      if (!this.reqId) return;
       this.paused = true;
-      return killEngine();
+      engineCancelMethod(/** @type {NodeJS.Timeout & Number} */(this.reqId));
+      this.reqId = 0;
+      return this;
     }
 
     resume() {
-      if (!this.paused) return;
       this.paused = false;
       forEachChildren(this, (/** @type {Tickable} */child) => child.resetTime());
       return this.wake();
@@ -2385,14 +2881,17 @@
 
     // Getter and setter for speed
     get speed() {
-      return this._speed * (globals.timeScale === 1 ? 1 : K);
+      return this._speed;
     }
 
     set speed(playbackRate) {
-      const speed = playbackRate * globals.timeScale;
-      if (this._speed === speed) return;
+      // Hold the timers with minValue at a speed of 0, a division by 0 gives them a NaN time.
+      const speed = +playbackRate || minValue;
+      const previousSpeed = this._speed;
+      if (previousSpeed === speed) return;
       this._speed = speed;
-      forEachChildren(this, (/** @type {Tickable} */child) => child.speed = child._speed);
+      // Keep each timer at the time of its last render, like the speed setter of the timer.
+      forEachChildren(this, (/** @type {Tickable} */child) => child._startTime += child._currentTime * (1 / previousSpeed - 1 / speed) / child._speed);
     }
 
     // Getter and setter for timeUnit
@@ -2401,16 +2900,11 @@
     }
 
     set timeUnit(unit) {
-      const secondsScale = 0.001;
-      const isSecond = unit === 's';
-      const newScale = isSecond ? secondsScale : 1;
-      if (globals.timeScale !== newScale) {
-        globals.timeScale = newScale;
-        globals.tickThreshold = 200 * newScale;
-        const scaleFactor = isSecond ? secondsScale : K;
+      const timeScale = unit === 's' ? K : 1;
+      if (globals.timeScale !== timeScale) {
         /** @type {Number} */
-        (this.defaults.duration) *= scaleFactor;
-        this._speed *= scaleFactor;
+        (this.defaults.duration) *= globals.timeScale / timeScale;
+        globals.timeScale = timeScale;
       }
     }
 
@@ -2437,75 +2931,109 @@
     return engine;
   })();
 
+  /** @param {Number} time */
+  const holdLateTimers = time => {
+    for (let child = /** @type {Tickable} */(engine._head); child; child = /** @type {Tickable} */(child._next)) {
+      const timeToLastRender = child._currentTime / (child._speed * engine._speed);
+      if (time < child._startTime + timeToLastRender) child._startTime = time - timeToLastRender;
+    }
+  };
 
-  const tickEngine = () => {
+  // Render at the requestAnimationFrame timestamp, the time of the display frame, so each step follows the display and not the work that runs before this callback.
+  /** @param {Number} [timestamp] */
+  const tickEngine = timestamp => {
     if (engine._head) {
-      engine.reqId = engineTickMethod(tickEngine);
-      engine.update();
+      // Wait one engine frame in Node, which has no display to wait for, requestAnimationFrame ignores the delay.
+      engine.reqId = engineTickMethod(tickEngine, K / engine._fps);
+      engine.update(timestamp);
     } else {
       engine.reqId = 0;
     }
   };
 
-  const killEngine = () => {
-    engineCancelMethod(/** @type {NodeJS.Immediate & Number} */(engine.reqId));
-    engine.reqId = 0;
-    return engine;
+  // Start the frame slots with no previous tick and the delta one frame before the first frame after a wake, so that frame ticks,
+  // starts a new frame slot, and measures one frame instead of the time the engine slept.
+  /** @param {Number} [time] */
+  const wakeEngine = (time = now()) => {
+    // Hold a frame that started before the wake at the time of the wake, its timestamp moves the resumed timers back.
+    if (time < engine._currentTime) time = engine._currentTime;
+    engine._lastTickTime = -Infinity;
+    engine._lastTime = time - engine._deltaTime;
+    tickEngine(time);
   };
 
   
 
-  const lookups = {
-    /** @type {TweenReplaceLookups} */
-    _rep: new WeakMap(),
-    /** @type {TweenAdditiveLookups} */
-    _add: new Map(),
-  };
-
   /**
-   * @param  {Target} target
-   * @param  {String} property
-   * @param  {String} lookup
-   * @return {TweenPropertySiblings}
+   * @param  {Tween} tween
+   * @return {Tween} The first keyframe that plays the property of the tween in its animation, a muted keyframe does not play
    */
-  const getTweenSiblings = (target, property, lookup = '_rep') => {
-    const lookupMap = lookups[lookup];
-    let targetLookup = lookupMap.get(target);
-    if (!targetLookup) {
-      targetLookup = {};
-      lookupMap.set(target, targetLookup);
+  const getFirstKeyframe = tween => {
+    let firstKeyframe = tween;
+    for (let keyframe = tween._prev; keyframe && keyframe.target === tween.target && keyframe.property === tween.property; keyframe = keyframe._prev) {
+      if (keyframe._composition !== compositionTypes.muted) firstKeyframe = keyframe;
     }
-    return targetLookup[property] ? targetLookup[property] : targetLookup[property] = {
-      _head: null,
-      _tail: null,
-    }
+    return firstKeyframe;
   };
 
   /**
-   * @param  {Tween} p
-   * @param  {Tween} c
-   * @return {Number|Boolean}
-   */
-  const addTweenSortMethod = (p, c) => {
-    return p._isOverridden || p._absoluteStartTime > c._absoluteStartTime;
-  };
-
-  /**
+   * Replaces the tweens of a property for good.
    * @param {Tween} tween
    */
   const overrideTween = tween => {
-    tween._isOverlapped = 1;
-    tween._isOverridden = 1;
-    tween._changeDuration = minValue;
-    tween._currentTime = minValue;
+    tween = getFirstKeyframe(tween);
+    for (let keyframe = tween; keyframe && keyframe.target === tween.target && keyframe.property === tween.property; keyframe = keyframe._next) {
+      keyframe._isOverridden = overrideTypes.PERMANENT;
+      // Set both times to minValue so a walk of simple tweens in progress stops writing the replaced tween.
+      keyframe._changeDuration = keyframe._currentTime = minValue;
+    }
+    // Clear _hasSimpleTweens so the animation takes the general gate that tests _isOverridden.
+    tween.parent._hasSimpleTweens = false;
+    const timeline = /** @type {Timeline} */(tween.parent.parent);
+    if (timeline) timeline.removeTakeover(tween);
+  };
+
+  /**
+   * Returns the tween that a new tween of an animation takes its property from, and replaces the tweens of its timeline that take over later.
+   * @param  {Target} target
+   * @param  {String} property
+   * @param  {JSAnimation} animation
+   * @param  {Number} tweenStartTime
+   * @return {Tween}
+   */
+  const getPreviousSibling = (target, property, animation, tweenStartTime) => {
+    const lookups = getReplaceLookups(target);
+    const sibling = lookups[property];
+    const timeline = animation.parent;
+    if (!sibling || !timeline || sibling.parent.parent !== timeline) return sibling;
+    return lookups[property] = /** @type {Timeline} */(timeline).getSiblingAtCut(sibling, animation, tweenStartTime);
+  };
+
+  /**
+   * @param {Renderable} renderable
+   * @return {Boolean}
+   */
+  const hasRenderingTweens = renderable => {
+    // Return at the first tween that can still render so an animation that must stay alive is not scanned further.
+    // Scan from the tail, a replacement overrides the tweens in list order so the tweens that can still render are at the end.
+    // A scan from the head grew with each override, 5 ms instead of 0.5 ms to replace 500 objects.
+    let child = renderable._tail;
+    while (child) {
+      if (renderable._hasChildren) {
+        if (hasRenderingTweens(/** @type {Renderable} */(child))) return true;
+      } else if (/** @type {Tween} */(child)._isOverridden !== overrideTypes.PERMANENT) {
+        return true;
+      }
+      child = child._prev;
+    }
+    return false;
   };
 
   /**
    * @param  {Tween} tween
-   * @param  {TweenPropertySiblings} siblings
-   * @return {Tween}
+   * @param  {Number} [tweenStartTime] The start of the tween in its animation, delay included
    */
-  const composeTween = (tween, siblings) => {
+  const composeTween = (tween, tweenStartTime = tween._startTime) => {
 
     const tweenCompositionType = tween._composition;
 
@@ -2513,238 +3041,85 @@
 
     if (tweenCompositionType === compositionTypes.replace) {
 
-      const tweenAbsStartTime = tween._absoluteStartTime;
+      // Read replace siblings from the target, a WeakMap scattered their tweens in memory when a hidden tab built them.
+      const lookups = getReplaceLookups(tween.target);
+      const prevSibling = lookups[tween.property];
+      const animation = tween.parent;
 
-      addChild(siblings, tween, addTweenSortMethod, '_prevRep', '_nextRep');
-
-      const prevSibling = tween._prevRep;
-
-      // Update the previous siblings for composition replace tweens
+      lookups[tween.property] = tween;
 
       if (prevSibling) {
 
-        const prevParent = prevSibling.parent;
-        const prevAbsEndTime = prevSibling._absoluteEndTime;
+        const prevAnimation = prevSibling.parent;
+        const timeline = /** @type {Timeline} */(animation.parent);
 
-        // Handle looped animations tween
+        if (prevAnimation === animation) {
 
-        if (
-          // Check if the previous tween is from a different animation
-          tween.parent.id !== prevParent.id &&
-          // Check if the animation has loops
-          prevParent.iterationCount> 1 &&
-          // Check if _absoluteChangeEndTime of last loop overlaps the current tween
-          prevAbsEndTime + (prevParent.duration - prevParent.iterationDuration) > tweenAbsStartTime
-        ) {
+          // Inherit _isOverridden from the previous keyframe so a replaced property stays replaced across its keyframes.
+          tween._isOverridden = prevSibling._isOverridden;
 
-          // TODO: Find a way to only override the iterations overlapping with the tween
-          overrideTween(prevSibling);
+        } else if (timeline && timeline === prevAnimation.parent) {
 
-          let prevPrevSibling = prevSibling._prevRep;
+          /** @type {Timeline} */(timeline).addTakeover(tween, prevSibling, tweenStartTime);
 
-          // If the tween was part of a set of keyframes, override its siblings
-          while (prevPrevSibling && prevPrevSibling.parent.id === prevParent.id) {
-            overrideTween(prevPrevSibling);
-            prevPrevSibling = prevPrevSibling._prevRep;
-          }
+        } else {
 
-        }
-
-        // Read the precision-matched update-start instead of subtracting tween._delay live so sequential keyframes touching at a boundary don't trigger a phantom overlap from float drift.
-        const absoluteUpdateStartTime = tween._absoluteUpdateStartTime;
-
-        if (prevAbsEndTime > absoluteUpdateStartTime) {
-
-          const prevChangeStartTime = prevSibling._startTime;
-          const prevTLOffset = prevAbsEndTime - (prevChangeStartTime + prevSibling._updateDuration);
-          // Rounding is necessary here to minimize floating point errors when working in seconds
-          const updatedPrevChangeDuration = round$1(absoluteUpdateStartTime - prevTLOffset - prevChangeStartTime, 12);
-
-          prevSibling._changeDuration = updatedPrevChangeDuration;
-          prevSibling._currentTime = updatedPrevChangeDuration;
-          prevSibling._isOverlapped = 1;
-
-          // Override the previous tween if its new _changeDuration is lower than minValue
-          // TODO: See if it's even neceseeary to test against minValue, checking for 0 might be enough
-          if (updatedPrevChangeDuration < minValue) {
+          // Replace for good a previous tween outside a common timeline, if it can still play when the new one is created.
+          const previous = prevAnimation.parent || prevAnimation;
+          const previousEndTime = previous._offset + (previous._delay + previous._duration) / previous._speed;
+          if (round$1(previousEndTime - (timeline || animation)._offset, 7) > 0) {
             overrideTween(prevSibling);
-          }
-        }
-
-        // Skip the cancel cascade when both tweens share the same parent timeline, a timeline cannot replace itself.
-        const tweenParentTL = tween.parent.parent;
-        if (!tweenParentTL || tweenParentTL !== prevParent.parent) {
-
-          let pausePrevParentAnimation = true;
-
-          forEachChildren(prevParent, (/** @type Tween */t) => {
-            if (!t._isOverlapped) pausePrevParentAnimation = false;
-          });
-
-          if (pausePrevParentAnimation) {
-            const prevParentTL = prevParent.parent;
-            if (prevParentTL) {
-              let pausePrevParentTL = true;
-              forEachChildren(prevParentTL, (/** @type JSAnimation */a) => {
-                if (a !== prevParent) {
-                  forEachChildren(a, (/** @type Tween */t) => {
-                    if (!t._isOverlapped) pausePrevParentTL = false;
-                  });
-                }
-              });
-              if (pausePrevParentTL) {
-                prevParentTL.cancel();
-              }
-            } else {
-              prevParent.cancel();
-              // Previously, calling .cancel() on a timeline child would affect the render order of other children
-              // Worked around this by marking it as .completed and using .pause() for safe removal in the engine loop
-              // This is no longer needed since timeline tween composition is now handled separately
-              // Keeping this here for reference
-              // prevParent.completed = true;
-              // prevParent.pause();
-            }
+            if (!hasRenderingTweens(previous)) previous.cancel();
           }
 
         }
 
       }
-
-      // let nextSibling = tween._nextRep;
-
-      // // All the next siblings are automatically overridden
-
-      // if (nextSibling && nextSibling._absoluteStartTime >= tweenAbsStartTime) {
-      //   while (nextSibling) {
-      //     overrideTween(nextSibling);
-      //     nextSibling = nextSibling._nextRep;
-      //   }
-      // }
-
-      // if (nextSibling && nextSibling._absoluteStartTime < tweenAbsStartTime) {
-      //   while (nextSibling) {
-      //     overrideTween(nextSibling);
-      //     console.log(tween.id, nextSibling.id);
-      //     nextSibling = nextSibling._nextRep;
-      //   }
-      // }
 
     // Handle additive tweens composition
 
     } else if (tweenCompositionType === compositionTypes.blend) {
 
-      const additiveTweenSiblings = getTweenSiblings(tween.target, tween.property, '_add');
-      const additiveAnimation = addAdditiveAnimation(lookups._add);
-
-      let lookupTween = additiveTweenSiblings._head;
-
-      if (!lookupTween) {
-        lookupTween = { ...tween };
-        lookupTween._composition = compositionTypes.replace;
-        lookupTween._updateDuration = minValue;
-        lookupTween._startTime = 0;
-        lookupTween._numbers = cloneArray(tween._fromNumbers);
-        lookupTween._number = 0;
-        lookupTween._next = null;
-        lookupTween._prev = null;
-        addChild(additiveTweenSiblings, lookupTween);
-        addChild(additiveAnimation, lookupTween);
-      }
-
-      // Convert the values of TO to FROM and set TO to 0
-
-      const toNumber = tween._toNumber;
-      tween._fromNumber = lookupTween._fromNumber - toNumber;
-      tween._toNumber = 0;
-      tween._numbers = cloneArray(tween._fromNumbers);
-      tween._number = 0;
-      lookupTween._fromNumber = toNumber;
-
-      if (tween._toNumbers.length) {
-        const toNumbers = cloneArray(tween._toNumbers);
-        toNumbers.forEach((value, i) => {
-          tween._fromNumbers[i] = lookupTween._fromNumbers[i] - value;
-          tween._toNumbers[i] = 0;
-        });
-        lookupTween._fromNumbers = toNumbers;
-      }
-
-      addChild(additiveTweenSiblings, tween, null, '_prevAdd', '_nextAdd');
+      addAdditiveTween(tween);
 
     }
-
-    return tween;
 
   };
 
   /**
    * @param  {Tween} tween
-   * @return {Tween}
    */
-  const removeTweenSliblings = tween => {
+  const removeTweenSiblings = tween => {
     const tweenComposition = tween._composition;
-    if (tweenComposition !== compositionTypes.none) {
-      const tweenTarget = tween.target;
+    if (tweenComposition === compositionTypes.replace) {
       const tweenProperty = tween.property;
-      const replaceTweensLookup = lookups._rep;
-      const replaceTargetProps = replaceTweensLookup.get(tweenTarget);
-      const tweenReplaceSiblings = replaceTargetProps[tweenProperty];
-      removeChild(tweenReplaceSiblings, tween, '_prevRep', '_nextRep');
-      if (tweenComposition === compositionTypes.blend) {
-        const addTweensLookup = lookups._add;
-        const addTargetProps = addTweensLookup.get(tweenTarget);
-        if (!addTargetProps) return;
-        const additiveTweenSiblings = addTargetProps[tweenProperty];
-        const additiveAnimation = additive.animation;
-        removeChild(additiveTweenSiblings, tween, '_prevAdd', '_nextAdd');
-        // If only one tween is left in the additive lookup, it's the tween lookup
-        const lookupTween = additiveTweenSiblings._head;
-        if (lookupTween && lookupTween === additiveTweenSiblings._tail) {
-          removeChild(additiveTweenSiblings, lookupTween, '_prevAdd', '_nextAdd');
-          removeChild(additiveAnimation, lookupTween);
-          let shouldClean = true;
-          for (let prop in addTargetProps) {
-            if (addTargetProps[prop]._head) {
-              shouldClean = false;
-              break;
-            }
-          }
-          if (shouldClean) {
-            addTweensLookup.delete(tweenTarget);
-          }
-        }
-      }
+      const replaceTargetProps = getReplaceLookups(tween.target);
+      // Release only a replace tween, removing a blend tween from the lookups would disconnect an unrelated replace animation.
+      // Release the property, the tween that this one replaced stays replaced.
+      if (replaceTargetProps[tweenProperty] === tween) replaceTargetProps[tweenProperty] = null;
+    } else if (tweenComposition === compositionTypes.blend) {
+      removeAdditiveTween(tween);
     }
-    return tween;
   };
 
   /**
-   * @param  {TargetsArray} targetsArray
+   * @param  {Set} targetsSet
    * @param  {JSAnimation} animation
    * @param  {String} [propertyName]
    * @return {Boolean}
    */
-  const removeTargetsFromJSAnimation = (targetsArray, animation, propertyName) => {
+  const removeTargetsFromJSAnimation = (targetsSet, animation, propertyName) => {
     let tweensMatchesTargets = false;
     forEachChildren(animation, (/**@type {Tween} */tween) => {
       const tweenTarget = tween.target;
-      if (targetsArray.includes(tweenTarget)) {
+      if (targetsSet.has(tweenTarget)) {
         const tweenName = tween.property;
         const tweenType = tween._tweenType;
-        const normalizePropName = sanitizePropertyName(propertyName, tweenTarget, tweenType);
-        if (!normalizePropName || normalizePropName && normalizePropName === tweenName) {
-          // Make sure to flag the previous CSS transform tween to renderTransform
-          if (tween.parent._tail === tween &&
-              tween._tweenType === tweenTypes.TRANSFORM &&
-              tween._prev &&
-              tween._prev._tweenType === tweenTypes.TRANSFORM
-          ) {
-            tween._prev._renderTransforms = 1;
-          }
+        if (!propertyName || sanitizePropertyName(propertyName, tweenTarget, tweenType) === tweenName) {
           // Removes the tween from the selected animation
           removeChild(animation, tween);
-          // Detach the tween from its siblings to make sure blended tweens are correctlly removed
-          removeTweenSliblings(tween);
+          // Detach the tween from its siblings to make sure blended tweens are correctly removed
+          removeTweenSiblings(tween);
           tweensMatchesTargets = true;
         }
       }
@@ -2753,49 +3128,48 @@
   };
 
   /**
-   * @param  {TargetsArray} targetsArray
+   * @param  {TargetsArray|Set} targets
    * @param  {Renderable} [renderable]
    * @param  {String} [propertyName]
    */
-  const removeTargetsFromRenderable = (targetsArray, renderable, propertyName) => {
+  const removeTargetsFromRenderable = (targets, renderable, propertyName) => {
+    // Accept the public array, or on recursion the Set already built, so target membership stays
+    // constant time and large target lists do not make removal scan quadratically.
+    const targetsSet = targets instanceof Set ? targets : new Set(targets);
     const parent = /** @type {Renderable|typeof engine} **/(renderable ? renderable : engine);
     let removeMatches;
     if (parent._hasChildren) {
-      let iterationDuration = 0;
+      let duration = 0, hasRemoved = false;
       forEachChildren(parent, (/** @type {Renderable} */child) => {
         if (!child._hasChildren) {
-          removeMatches = removeTargetsFromJSAnimation(targetsArray, /** @type {JSAnimation} */(child), propertyName);
+          removeMatches = removeTargetsFromJSAnimation(targetsSet, /** @type {JSAnimation} */(child), propertyName);
+          if (removeMatches) hasRemoved = true;
           // Remove the child from its parent if no tweens and no children left after the removal
           if (removeMatches && !child._head) {
             child.cancel();
             removeChild(parent, child);
-          } else {
-            // Calculate the new iterationDuration value to handle onComplete with last child in render()
-            const childTLOffset = child._offset + child._delay;
-            const childDur = childTLOffset + child.duration;
-            if (childDur > iterationDuration) {
-              iterationDuration = childDur;
-            }
+            return;
           }
-        }
-        // Make sure to also remove engine's children targets
-        // NOTE: Avoid recursion?
-        if (child._head) {
-          removeTargetsFromRenderable(targetsArray, child, propertyName);
+        } else if (child._head) {
+          removeTargetsFromRenderable(targetsSet, child, propertyName);
         } else {
           child._hasChildren = false;
         }
+        const end = child._offset + child._delay + child._duration;
+        if (end > duration) duration = end;
       }, true);
-      // Update iterationDuration value to handle onComplete with last child in render()
-      if (!isUnd(/** @type {Renderable} */(parent).iterationDuration)) {
-        /** @type {Renderable} */(parent).iterationDuration = iterationDuration;
+      // Update the durations of a timeline to handle onComplete with last child in render()
+      if (!isUnd(/** @type {Renderable} */(parent)._iterationDuration)) {
+        const timeline = /** @type {Timeline} */(parent);
+        hasRemoved ? timeline.updateDurationAndTakeovers(duration) : timeline.updateDuration(duration);
       }
     } else {
       removeMatches = removeTargetsFromJSAnimation(
-        targetsArray,
+        targetsSet,
         /** @type {JSAnimation} */(parent),
         propertyName
       );
+      if (removeMatches && /** @type {Renderable} */(parent).parent) /** @type {Renderable} */(parent).parent.updateDurationAndTakeovers();
     }
     if (removeMatches && !parent._head) {
       parent._hasChildren = false;
@@ -2813,32 +3187,92 @@
 
   /**
    * @param  {Timer} timer
-   * @return {Timer}
+   * @param  {Boolean} softReset
+   * @param  {Boolean} [isPastEnd] A child of a timeline that starts reversed starts past its end
    */
-  const resetTimerProperties = timer => {
+  const resetTimerProperties = (timer, softReset, isPastEnd = false) => {
+    // Hold the clock at the end at most, the internal render wrote no value, so the next render writes the end values.
+    if (softReset) timer._currentTime = min(timer._currentTime, timer._duration);
+    if (isPastEnd) timer._currentTime = timer._duration;
     timer.paused = true;
-    timer.began = false;
-    timer.completed = false;
-    return timer;
+    timer.began = timer.completed = isPastEnd;
+    // Clear the move of the reset render, so a reset timer reads the deltaTime of a new one until its next update.
+    timer._deltaTime = 0;
   };
 
   /**
    * @param  {Timer} timer
-   * @return {Timer}
    */
   const reviveTimer = timer => {
-    if (!timer._cancelled) return timer;
+    if (!timer._cancelled) return;
     if (timer._hasChildren) {
       forEachChildren(timer, reviveTimer);
+      /** @type {Timeline} */(timer).rebuildTakeovers();
     } else {
       forEachChildren(timer, (/** @type {Tween} tween */tween) => {
-        if (tween._composition !== compositionTypes.none) {
-          composeTween(tween, getTweenSiblings(tween.target, tween.property));
+        // Set NaN so a revived tween writes its value at the next render.
+        // Keep the time of a blend tween that rests on one of its ends, its composition sets its number.
+        if (tween._composition !== compositionTypes.blend || tween._currentTime > 0 && tween._currentTime < tween._changeDuration) tween._currentTime = NaN;
+        if (tween._composition === compositionTypes.blend) {
+          composeTween(tween);
+        } else if (tween._composition === compositionTypes.replace && !timer.parent) {
+          // Leave the replace tweens of a child to its timeline, which composes them again when it is revived.
+          tween._isOverridden = overrideTypes.NONE;
+          tween._changeDuration = tween._updateDuration;
+          composeTween(tween);
         }
       });
     }
     timer._cancelled = 0;
-    return timer;
+  };
+
+  /**
+   * @template {Timer} T
+   * @param  {T} timer
+   * @param  {Number} time
+   * @param  {Boolean|Number} muteCallbacks
+   * @param  {Boolean|Number} internalRender
+   * @return {T}
+   */
+  const seekTimer = (timer, time, muteCallbacks, internalRender) => {
+    // Recompose the tween siblings in case the timer has been cancelled
+    reviveTimer(timer);
+    // If you seek a completed animation, otherwise the next play will starts at 0
+    // Keep it completed on a seek that stays at or past the end, so onComplete does not run again.
+    if (time < timer._duration) timer.completed = false;
+    const isPaused = timer.paused;
+    timer.paused = true;
+    // Give a child that seeks alone the properties that it owns at this time in its timeline.
+    if (timer.parent && !internalRender) /** @type {Timeline} */(timer.parent).updateTakeovers(timer._offset + (time + timer._delay) / timer._speed);
+    // timer, time, muteCallbacks, internalRender, tickMode
+    tick(timer, time, ~~muteCallbacks, ~~internalRender, tickModes.AUTO);
+    return isPaused ? timer : timer.resume();
+  };
+
+  /**
+   * Stretches the timer to a duration in ms, a timeline scales the position of its children itself.
+   * @param  {Timer} timer
+   * @param  {Number} duration
+   * @return {Number|undefined} The time scale when the duration changed
+   */
+  const stretchTimer = (timer, duration) => {
+    const currentDuration = timer._duration;
+    const normalizedDuration = normalizeTime(duration);
+    if (currentDuration === normalizedDuration) return;
+    // Scale by the duration before rounding, so a child scales its delay like its parent instead of like its rounded duration.
+    const timeScale = duration / currentDuration;
+    const count = timer.iterationCount;
+    timer._duration = normalizedDuration;
+    // Move the clock of a playing timer to its scaled time.
+    timer._startTime -= timer._currentTime * (timeScale - 1) / (timer._speed * engine._speed);
+    // Scale the time of the last render, so the next render compares times of the same scale.
+    // Divide by the old duration first, so a time at the end gives the rounded new end exactly.
+    timer._currentTime = timer._currentTime / currentDuration * normalizedDuration;
+    timer._delay = roundTime(timer._delay * timeScale);
+    timer._loopDelay = roundTime(timer._loopDelay * timeScale);
+    // Derive the iteration from the new total, a scale on each stretch accumulates drift like 23300.00000000001.
+    timer._iterationDuration = count === 1 ? normalizedDuration : normalizeTime(count > 1 && count < Infinity ? (normalizedDuration + timer._loopDelay) / count - timer._loopDelay : timer._iterationDuration * timeScale);
+    return timeScale;
   };
 
   let timerId = 0;
@@ -2857,7 +3291,10 @@
      */
     constructor(parameters = {}, parent = null, parentPosition = 0) {
 
-      super(0);
+      // Start _currentTime as negative zero so V8 stores it as a double, then reset it to zero for the public getters.
+      // An integer start moves each timer to a new class at its first decimal time, which makes the reads in render megamorphic.
+      super(-0);
+      this._currentTime = 0;
 
       ++timerId;
 
@@ -2870,6 +3307,7 @@
         loop,
         loopDelay,
         autoplay,
+        muted,
         frameRate,
         playbackRate,
         priority,
@@ -2885,26 +3323,19 @@
 
       const timerInitTime = parent ? 0 : engine._lastTickTime;
       const timerDefaults = parent ? parent.defaults : globals.defaults;
-      const timerDelay = /** @type {Number} */(isFnc(delay) || isUnd(delay) ? timerDefaults.delay : +delay);
-      const timerDuration = isFnc(duration) || isUnd(duration) ? Infinity : +duration;
+      const timerDelay = toMs(/** @type {Number} */(isFnc(delay) || isUnd(delay) ? timerDefaults.delay : +delay));
+      const timerDuration = isFnc(duration) || isUnd(duration) ? Infinity : toMs(+duration);
       const timerLoop = setValue(loop, timerDefaults.loop);
-      const timerLoopDelay = setValue(loopDelay, timerDefaults.loopDelay);
+      const timerLoopDelay = toMs(setValue(loopDelay, timerDefaults.loopDelay));
       let timerIterationCount = timerLoop === true ||
                                 timerLoop === Infinity ||
                                 /** @type {Number} */(timerLoop) < 0 ? Infinity :
                                 /** @type {Number} */(timerLoop) + 1;
 
-      let offsetPosition = 0;
-
-      if (parent) {
-        offsetPosition = parentPosition;
-      } else {
-        // Make sure to tick the engine once if not currently running to get up to date engine._lastTickTime
-        // to avoid big gaps with the following offsetPosition calculation
-        if (!engine.reqId) engine.requestTick(now());
-        // Make sure to scale the offset position with globals.timeScale to properly handle seconds unit
-        offsetPosition = (engine._lastTickTime - engine._startTime) * globals.timeScale;
-      }
+      // Make sure to tick the engine once if not currently running to get up to date engine._lastTickTime
+      // to avoid big gaps with the following _offset calculation
+      // Skip it with useDefaultMainLoop off, the tick takes the frame slot of the next engine.update call.
+      if (!parent && engine.useDefaultMainLoop && !engine.reqId) engine.requestTick(now());
 
       // Timer's parameters
       /** @type {String|Number} */
@@ -2912,11 +3343,13 @@
       /** @type {Timeline} */
       this.parent = parent;
       // Total duration of the timer
-      this.duration = clampInfinity(((timerDuration + timerLoopDelay) * timerIterationCount) - timerLoopDelay) || minValue;
+      this._duration = getTotalDuration(timerDuration, timerLoopDelay, timerIterationCount);
       /** @type {Boolean} */
       this.backwards = false;
       /** @type {Boolean} */
       this.paused = true;
+      /** @type {Boolean} */
+      this.muted = !!(parent && parent.muted) || !!setValue(muted, timerDefaults.muted);
       /** @type {Boolean} */
       this.began = false;
       /** @type {Boolean} */
@@ -2933,19 +3366,23 @@
       this.onPause = onPause || timerDefaults.onPause;
       /** @type {Callback<this>} */
       this.onComplete = onComplete || timerDefaults.onComplete;
+      // Swap the callbacks for noop once so render and pause never test a mute flag.
+      if (this.muted) this.onBegin = this.onBeforeUpdate = this.onUpdate = this.onLoop = this.onPause = this.onComplete = noop;
       /** @type {Number} */
-      this.iterationDuration = timerDuration; // Duration of one loop
+      this._iterationDuration = timerDuration; // Duration of one loop
       /** @type {Number} */
       this.iterationCount = timerIterationCount; // Number of loops
       /** @type {Boolean|ScrollObserver} */
       this._autoplay = parent ? false : setValue(autoplay, timerDefaults.autoplay);
       /** @type {Number} */
-      this._offset = offsetPosition;
+      this._offset = parent ? parentPosition : engine._lastTickTime - engine._startTime;
       /** @type {Number} */
       this._delay = timerDelay;
       /** @type {Number} */
       this._loopDelay = timerLoopDelay;
+      // Start _iterationTime as a double like _currentTime, a timer then keeps its class at its first decimal time.
       /** @type {Number} */
+      this._iterationTime = -0;
       this._iterationTime = 0;
       /** @type {Number} */
       this._currentIteration = 0; // Current loop index
@@ -2972,8 +3409,6 @@
       /** @type {Number} */
       this._startTime = timerInitTime;
       /** @type {Number} */
-      this._lastTime = timerInitTime;
-      /** @type {Number} */
       this._fps = setValue(frameRate, timerDefaults.frameRate);
       /** @type {Number} */
       this._speed = setValue(playbackRate, timerDefaults.playbackRate);
@@ -2989,27 +3424,32 @@
       cancelled ? this.cancel() : this.reset(true).play();
     }
 
+    get duration() {
+      return fromMs(this._duration);
+    }
+
+    get iterationDuration() {
+      return fromMs(this._iterationDuration);
+    }
+
     get currentTime() {
-      return clamp$1(round$1(this._currentTime, globals.precision), -this._delay, this.duration);
+      return fromMs(clamp$1(round$1(this._currentTime, 0), min(-this._delay, 0), this._duration));
     }
 
     set currentTime(time) {
-      const paused = this.paused;
-      // Pausing the timer is necessary to avoid time jumps on a running instance
-      this.pause().seek(+time);
-      if (!paused) this.resume();
+      this.seek(+time);
     }
 
     get iterationCurrentTime() {
-      return clamp$1(round$1(this._iterationTime, globals.precision), 0, this.iterationDuration);
+      return fromMs(clamp$1(round$1(this._iterationTime, 0), 0, this._iterationDuration));
     }
 
     set iterationCurrentTime(time) {
-      this.currentTime = (this.iterationDuration * this._currentIteration) + time;
+      this.currentTime = fromMs((this._iterationDuration + this._loopDelay) * this._currentIteration) + time;
     }
 
     get progress() {
-      return clamp$1(round$1(this._currentTime / this.duration, 10), 0, 1);
+      return clamp$1(round$1(this._currentTime / this._duration, 10), 0, 1);
     }
 
     set progress(progress) {
@@ -3017,12 +3457,11 @@
     }
 
     get iterationProgress() {
-      return clamp$1(round$1(this._iterationTime / this.iterationDuration, 10), 0, 1);
+      return clamp$1(round$1(this._iterationTime / this._iterationDuration, 10), 0, 1);
     }
 
     set iterationProgress(progress) {
-      const iterationDuration = this.iterationDuration;
-      this.currentTime = (iterationDuration * this._currentIteration) + (iterationDuration * progress);
+      this.iterationCurrentTime = this.iterationDuration * progress;
     }
 
     get currentIteration() {
@@ -3030,7 +3469,7 @@
     }
 
     set currentIteration(iterationCount) {
-      this.currentTime = (this.iterationDuration * clamp$1(+iterationCount, 0, this.iterationCount - 1));
+      this.currentTime = fromMs((this._iterationDuration + this._loopDelay) * clamp$1(+iterationCount, 0, this.iterationCount - 1));
     }
 
     get reversed() {
@@ -3046,8 +3485,10 @@
     }
 
     set speed(playbackRate) {
+      const previousSpeed = this._speed;
       super.speed = playbackRate;
-      this.resetTime();
+      // Keep a running timer at the time of its last render, a start from the host clock loses the time since that render.
+      if (this._running) this._startTime += this._currentTime * (1 / previousSpeed - 1 / this._speed) / engine._speed;
     }
 
     /**
@@ -3059,17 +3500,10 @@
       reviveTimer(this);
       if (this._reversed && !this._reverse) this.reversed = false;
       // Rendering before updating the completed flag to prevent skips and to make sure the properties are not overridden
-      // Setting the iterationTime at the end to force the rendering to happend backwards, otherwise calling .reset() on Timelines might not render children in the right order
-      // NOTE: This is only required for Timelines and might be better to move to the Timeline class?
-      this._iterationTime = this.iterationDuration;
       // Set tickMode to tickModes.FORCE to force rendering
-      tick(this, 0, 1, ~~softReset, tickModes.FORCE);
+      tick(this, 0 - this._delay, 1, ~~softReset, tickModes.FORCE);
       // Reset timer properties after revive / render to make sure the props are not updated again
-      resetTimerProperties(this);
-      // Also reset children properties
-      if (this._hasChildren) {
-        forEachChildren(this, resetTimerProperties);
-      }
+      resetTimerProperties(this, softReset);
       return this;
     }
 
@@ -3083,7 +3517,7 @@
       // Manually calling .init() on timelines should render all children intial state
       // Forces all children to render once then render to 0 when reseted
       if (!internalRender && this._hasChildren) {
-        tick(this, this.duration, 1, ~~internalRender, tickModes.FORCE);
+        tick(this, this._duration - this._delay, 1, ~~internalRender, tickModes.FORCE);
       }
       this.reset(internalRender);
       // Make sure to set autoplay to false to child timers so it doesn't attempt to autoplay / link
@@ -3102,7 +3536,7 @@
       // TODO: See if we can safely use engine._lastTickTime here
       // if (!engine.reqId) engine.requestTick(now())
       // this._startTime = engine._lastTickTime - (this._currentTime + this._delay) * timeScale;
-      this._startTime = now() - (this._currentTime + this._delay) * timeScale;
+      this._startTime = now() - this._currentTime * timeScale;
       return this;
     }
 
@@ -3117,10 +3551,12 @@
     /** @return {this} */
     resume() {
       if (!this.paused) return this;
+      // Recompose the tween siblings of a cancelled timer before it plays again.
+      reviveTimer(this);
       this.paused = false;
-      // We can safely imediatly render a timer that has no duration and no children
-      if (this.duration <= minValue && !this._hasChildren) {
-        tick(this, minValue, 0, 0, tickModes.FORCE);
+      // We can safely immediately render a timer that has no duration and no children
+      if (this._duration <= minValue && this._delay <= 0 && !this._hasChildren) {
+        tick(this, minValue - this._delay, 0, 0, tickModes.FORCE);
       } else {
         if (!this._running) {
           addChild(engine, this, sortByPriority);
@@ -3130,6 +3566,8 @@
         this.resetTime();
         // Forces the timer to advance by at least one frame when the next tick occurs
         this._startTime -= 12;
+        // Record the engine time of this start, so the engine holds the timer on a frame with an earlier timestamp.
+        engine._lastStartTime = this._startTime + this._currentTime / (this._speed * engine._speed);
         engine.wake();
       }
       return this;
@@ -3147,22 +3585,16 @@
      * @return {this}
      */
     seek(time, muteCallbacks = 0, internalRender = 0) {
-      // Recompose the tween siblings in case the timer has been cancelled
-      reviveTimer(this);
-      // If you seek a completed animation, otherwise the next play will starts at 0
-      this.completed = false;
-      const isPaused = this.paused;
-      this.paused = true;
-      // timer, time, muteCallbacks, internalRender, tickMode
-      tick(this, time + this._delay, ~~muteCallbacks, ~~internalRender, tickModes.AUTO);
-      return isPaused ? this : this.resume();
+      return seekTimer(this, toMs(time), muteCallbacks, internalRender);
     }
 
     /** @return {this} */
     alternate() {
       const reversed = this._reversed;
       const count = this.iterationCount;
-      const duration = this.iterationDuration;
+      const duration = this._iterationDuration;
+      const timeScale = 1 / (this._speed * engine._speed);
+      const lastRenderTime = this._startTime + this._currentTime * timeScale;
       // Calculate the maximum iterations possible given the iteration duration
       const iterations = count === Infinity ? floor(maxValue / duration) : count;
       this._reversed = +(this._alternate && !(iterations % 2) ? reversed : !reversed);
@@ -3170,9 +3602,12 @@
         // Handle infinite loops to loop on themself
         this.iterationProgress = this._reversed ? 1 - this.iterationProgress : this.iterationProgress;
       } else {
-        this.seek((duration * iterations) - this._currentTime);
+        // Move to the mirrored iteration first, so the seek to the mirrored time does not read as a loop.
+        this._currentIteration = count - 1 - this._currentIteration;
+        seekTimer(this, this._duration - min(this._currentTime, this._duration), 0, 0);
       }
-      this.resetTime();
+      // Start the mirrored time at the time of the last render, so a turn between two frames loses no time.
+      this._startTime = lastRenderTime - this._currentTime * timeScale;
       return this;
     }
 
@@ -3192,10 +3627,12 @@
 
     /** @return {this} */
     cancel() {
+      // Skip the removal when already cancelled, the tweens already left their lookups.
+      if (this._cancelled) return this.pause();
       if (this._hasChildren) {
         forEachChildren(this, (/** @type {Renderable} */child) => child.cancel(), true);
       } else {
-        forEachChildren(this, removeTweenSliblings);
+        forEachChildren(this, removeTweenSiblings);
       }
       this._cancelled = 1;
       // Pausing the timer removes it from the engine
@@ -3207,63 +3644,36 @@
      * @return {this}
      */
     stretch(newDuration) {
-      const currentDuration = this.duration;
-      const normlizedDuration = normalizeTime(newDuration);
-      if (currentDuration === normlizedDuration) return this;
-      const timeScale = newDuration / currentDuration;
-      const isSetter = newDuration <= minValue;
-      this.duration = isSetter ? minValue : normlizedDuration;
-      this.iterationDuration = isSetter ? minValue : normalizeTime(this.iterationDuration * timeScale);
-      this._offset *= timeScale;
-      this._delay *= timeScale;
-      this._loopDelay *= timeScale;
+      // Update the timeline of a child that stretches alone, a stretched timeline updates itself after its children.
+      if (!isUnd(stretchTimer(this, normalizeTime(toMs(newDuration)))) && this.parent) /** @type {Timeline} */(this.parent).updateDurationAndTakeovers();
       return this;
     }
 
    /**
      * Cancels the timer by seeking it back to 0 and reverting the attached scroller if necessary
+     * @param {Boolean} [render] Pass false to skip the seek to 0 and leave the clock where it is
      * @return {this}
      */
-    revert() {
-      tick(this, 0, 1, 0, tickModes.AUTO);
+    revert(render = true) {
+      if (render) tick(this, 0 - this._delay, 1, 0, tickModes.AUTO);
       const ap = /** @type {ScrollObserver} */(this._autoplay);
-      if (ap && ap.linked && ap.linked === this) ap.revert();
+      if (ap && ap.linked === this) ap.revert();
       return this.cancel();
     }
 
    /**
-     * Imediatly completes the timer, cancels it and triggers the onComplete callback
+     * Immediately completes the timer, cancels it and triggers the onComplete callback
      * @param  {Boolean|Number} [muteCallbacks]
      * @return {this}
      */
     complete(muteCallbacks = 0) {
-      return this.seek(this.duration, muteCallbacks).cancel();
+      return seekTimer(this, this._duration, muteCallbacks, 0).cancel();
     }
 
-    /**
-     * @typedef {this & {then: null}} ResolvedTimer
-     */
-
-    /**
-     * @param  {Callback<ResolvedTimer>} [callback]
-     * @return Promise<this>
-     */
-    then(callback = noop) {
-      const then = this.then;
-      const onResolve = () => {
-        // this.then = null prevents infinite recursion if returned by an async function
-        // https://github.com/juliangarnierorg/anime-beta/issues/26
-        this.then = null;
-        callback(/** @type {ResolvedTimer} */(this));
-        this.then = then;
-        this._resolve = noop;
-      };
-      return new Promise(r => {
-        this._resolve = () => r(onResolve());
-        // Make sure to resolve imediatly if the timer has already completed
-        if (this.completed) this._resolve();
-        return this;
-      });
+    // Define then as a getter so getCompletionThen can hide it during resolution without a field on each Timer.
+    /** @return {<T = Omit<this, 'then'>>(callback?: (this: void, self: Omit<this, 'then'>) => T) => Promise<Awaited<T>>} */
+    get then() {
+      return /** @type {any} */(getCompletionThen(this));
     }
 
   }
@@ -3276,171 +3686,19 @@
 
   
 
-  /**
-   * @param  {DOMTargetsParam|TargetsParam} v
-   * @return {NodeList|HTMLCollection}
-   */
-  function getNodeList(v) {
-    const n = isStr(v) ? scope.root.querySelectorAll(v) : v;
-    if (n instanceof NodeList || n instanceof HTMLCollection) return n;
-  }
-
-  /**
-   * @overload
-   * @param  {DOMTargetsParam} targets
-   * @return {DOMTargetsArray}
-   *
-   * @overload
-   * @param  {JSTargetsParam} targets
-   * @return {JSTargetsArray}
-   *
-   * @overload
-   * @param  {TargetsParam} targets
-   * @return {TargetsArray}
-   *
-   * @param  {DOMTargetsParam|JSTargetsParam|TargetsParam} targets
-   */
-  function parseTargets(targets) {
-    if (isNil(targets)) return /** @type {TargetsArray} */([]);
-    if (!isBrowser) return /** @type {JSTargetsArray} */(isArr(targets) && targets.flat(Infinity) || [targets]);
-    if (isArr(targets)) {
-      const flattened = targets.flat(Infinity);
-      /** @type {TargetsArray} */
-      const parsed = [];
-      for (let i = 0, l = flattened.length; i < l; i++) {
-        const item = flattened[i];
-        if (!isNil(item)) {
-          const nodeList = getNodeList(item);
-          if (nodeList) {
-            for (let j = 0, jl = nodeList.length; j < jl; j++) {
-              const subItem = nodeList[j];
-              if (!isNil(subItem)) {
-                let isDuplicate = false;
-                for (let k = 0, kl = parsed.length; k < kl; k++) {
-                  if (parsed[k] === subItem) {
-                    isDuplicate = true;
-                    break;
-                  }
-                }
-                if (!isDuplicate) {
-                  parsed.push(subItem);
-                }
-              }
-            }
-          } else {
-            let isDuplicate = false;
-            for (let j = 0, jl = parsed.length; j < jl; j++) {
-              if (parsed[j] === item) {
-                isDuplicate = true;
-                break;
-              }
-            }
-            if (!isDuplicate) {
-              parsed.push(item);
-            }
-          }
-        }
-      }
-      return parsed;
-    }
-    const nodeList = getNodeList(targets);
-    if (nodeList) return /** @type {DOMTargetsArray} */(Array.from(nodeList));
-    return /** @type {TargetsArray} */([targets]);
-  }
-
-  /**
-   * @overload
-   * @param  {DOMTargetsParam} targets
-   * @return {DOMTargetsArray}
-   *
-   * @overload
-   * @param  {JSTargetsParam} targets
-   * @return {JSTargetsArray}
-   *
-   * @overload
-   * @param  {TargetsParam} targets
-   * @return {TargetsArray}
-   *
-   * @param  {DOMTargetsParam|JSTargetsParam|TargetsParam} targets
-   */
-  function registerTargets(targets) {
-    const parsedTargetsArray = parseTargets(targets);
-    const parsedTargetsLength = parsedTargetsArray.length;
-    for (let i = 0; i < parsedTargetsLength; i++) {
-      const target = parsedTargetsArray[i];
-      if (!target[isRegisteredTargetSymbol]) {
-        target[isRegisteredTargetSymbol] = true;
-        const isSvgType = isSvg(target);
-        const isDom = /** @type {DOMTarget} */(target).nodeType || isSvgType;
-        if (isDom) {
-          target[isDomSymbol] = true;
-          target[isSvgSymbol] = isSvgType;
-          target[transformsSymbol] = {};
-        }
-      }
-    }
-    return parsedTargetsArray;
-  }
-
-  const angleUnitsMap = { 'deg': 1, 'rad': 180 / PI, 'turn': 360 };
-  const convertedValuesCache = {};
-
-  
-
-  /**
-   * @param  {DOMTarget} el
-   * @param  {TweenDecomposedValue} decomposedValue
-   * @param  {String} unit
-   * @param  {Boolean} [force]
-   * @return {TweenDecomposedValue}
-   */
-  const convertValueUnit = (el, decomposedValue, unit, force = false) => {
-    const currentUnit = decomposedValue.u;
-    const currentNumber = decomposedValue.n;
-    if (decomposedValue.t === valueTypes.UNIT && currentUnit === unit) { // TODO: Check if checking against the same unit string is necessary
-      return decomposedValue;
-    }
-    const cachedKey = currentNumber + currentUnit + unit;
-    const cached = convertedValuesCache[cachedKey];
-    if (!isUnd(cached) && !force) {
-      decomposedValue.n = cached;
-    } else {
-      let convertedValue;
-      if (currentUnit in angleUnitsMap) {
-        convertedValue = currentNumber * angleUnitsMap[currentUnit] / angleUnitsMap[unit];
-      } else {
-        const baseline = 100;
-        const tempEl = /** @type {DOMTarget} */(el.cloneNode());
-        const parentNode = el.parentNode;
-        const parentEl = (parentNode && (parentNode !== doc)) ? parentNode : doc.body;
-        parentEl.appendChild(tempEl);
-        const elStyle = tempEl.style;
-        elStyle.width = baseline + currentUnit;
-        const currentUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
-        elStyle.width = baseline + unit;
-        const newUnitWidth = /** @type {HTMLElement} */(tempEl).offsetWidth || baseline;
-        const factor = currentUnitWidth / newUnitWidth;
-        parentEl.removeChild(tempEl);
-        convertedValue = factor * currentNumber;
-      }
-      decomposedValue.n = convertedValue;
-      convertedValuesCache[cachedKey] = convertedValue;
-    }
-    decomposedValue.t === valueTypes.UNIT;
-    decomposedValue.u = unit;
-    return decomposedValue;
-  };
-
-  
-
   /** @type {EasingFunction} */
   const none = t => t;
 
   
 
+  /**
+   * @param  {Number} p
+   * @return {EasingFunction}
+   */
+  const easeInPower = p => t => pow(t, p);
 
-  /** @type {PowerEasing} */
-  const easeInPower = (p = 1.68) => t => pow(t, +p);
+  /** @type {EasingFunction} */
+  const easeInExpo = t => (pow(2, 10 * t) - 1) / 1023;
 
   /**
    * @callback EaseType
@@ -3450,10 +3708,34 @@
 
   /** @type {Record<String, EaseType>} */
   const easeTypes = {
-    in: easeIn => t => easeIn(t),
+    in: easeIn => easeIn,
     out: easeIn => t => 1 - easeIn(1 - t),
     inOut: easeIn => t => t < .5 ? easeIn(t * 2) / 2 : 1 - easeIn(t * -2 + 2) / 2,
     outIn: easeIn => t => t < .5 ? (1 - easeIn(1 - t * 2)) / 2 : (easeIn(t * 2 - 1) + 1) / 2,
+  };
+
+  // Keep the power eases on their own ease types, so their easeIn call sees one kind of ease and stays inlined.
+  // Call easeIn from one place in each type, V8 leaves one of two calls out of line and that call allocates its numbers.
+  /** @type {Record<String, EaseType>} */
+  const powerEaseTypes = {
+    in: easeIn => easeIn,
+    out: easeIn => t => 1 - easeIn(1 - t),
+    inOut: easeIn => t => {
+      const eased = easeIn(t < .5 ? t * 2 : t * -2 + 2);
+      return t < .5 ? eased / 2 : 1 - eased / 2;
+    },
+    outIn: easeIn => t => {
+      const eased = easeIn(t < .5 ? 1 - t * 2 : t * 2 - 1);
+      return t < .5 ? (1 - eased) / 2 : (eased + 1) / 2;
+    },
+  };
+
+  /** @type {Record<String, Number>} */
+  const powers = {
+    Quad: 2,
+    Cubic: 3,
+    Quart: 4,
+    Quint: 5,
   };
 
   /**
@@ -3466,21 +3748,15 @@
 
   /** @type {Record<String, EasingFunctionWithParams|EasingFunction>} */
   const easeInFunctions = {
-    [emptyString]: easeInPower,
-    Quad: easeInPower(2),
-    Cubic: easeInPower(3),
-    Quart: easeInPower(4),
-    Quint: easeInPower(5),
     /** @type {EasingFunction} */
     Sine: t => 1 - cos(t * halfPI),
     /** @type {EasingFunction} */
     Circ: t => 1 - sqrt(1 - t * t),
-    /** @type {EasingFunction} */
-    Expo: t => t ? pow(2, 10 * t - 10) : 0,
+    Expo: easeInExpo,
     /** @type {EasingFunction} */
     Bounce: t => {
       let pow2, b = 4;
-      while (t < ((pow2 = pow(2, --b)) - 1) / 11);
+      while (t < ((pow2 = pow(2, --b)) - 1) / 11 && b);
       return 1 / pow(4, 3 - b) - 7.5625 * pow((pow2 * 3 - 2) / 22 - t, 2);
     },
     /** @type {BackEasing} */
@@ -3491,7 +3767,7 @@
       const p = clamp$1(+period, minValue, 2);
       const s = (p / doublePI) * asin(1 / a);
       const e = doublePI / p;
-      return t => t === 0 || t === 1 ? t : -a * pow(2, -10 * (1 - t)) * sin(((1 - t) - s) * e);
+      return t => -a * easeInExpo(t) * sin(((1 - t) - s) * e);
     }
   };
 
@@ -3545,15 +3821,28 @@
    * @property {ElasticEasing} outInElastic
    */
 
+  /**
+   * The built in easing functions, used by name like eases.outQuad or called like eases.out(2). The
+   * standalone easings spring, cubicBezier, steps, irregular and linear are imported individually.
+   * @type {EasesFunctions}
+   */
   const eases = (/*#__PURE__ */ (() => {
+    /** @type {Record<String, Function>} */
     const list = { linear: none, none: none };
     for (let type in easeTypes) {
+      const powerEaseType = powerEaseTypes[type];
+      // Wrap the factory eases for the editor, the wrapper runs at the call so the curve stays raw.
+      // Use the plain eases directly so they stay raw.
+      list[type] = makeTweakable('Ease', type, (p = 1.68) => powerEaseType(easeInPower(+p)));
+      for (let name in powers) {
+        list[type + name] = powerEaseType(easeInPower(powers[name]));
+      }
       for (let name in easeInFunctions) {
         const easeIn = easeInFunctions[name];
         const easeType = easeTypes[type];
         list[type + name] = /** @type {EasingFunctionWithParams|EasingFunction} */(
-          name === emptyString || name === 'Back' || name === 'Elastic' ?
-          (a, b) => easeType(/** @type {EasingFunctionWithParams} */(easeIn)(a, b)) :
+          name === 'Back' || name === 'Elastic' ?
+          makeTweakable('Ease', type + name, (a, b) => easeType(/** @type {EasingFunctionWithParams} */(easeIn)(a, b))) :
           easeType(/** @type {EasingFunction} */(easeIn))
         );
       }
@@ -3562,7 +3851,7 @@
   })());
 
   /** @type {Record<String, EasingFunction>} */
-  const easesLookups = { linear: none, none: none };
+  const easesLookups = Object.create(null);
 
   /**
    * @param  {String} string
@@ -3570,55 +3859,43 @@
    */
   const parseEaseString = (string) => {
     if (easesLookups[string]) return easesLookups[string];
-    if (string.indexOf('(') <= -1) {
-      const hasParams = easeTypes[string] || string.includes('Back') || string.includes('Elastic');
-      const parsedFn = /** @type {EasingFunction} */(hasParams ? /** @type {EasingFunctionWithParams} */(eases[string])() : eases[string]);
-      return parsedFn ? easesLookups[string] = parsedFn : none;
-    } else {
-      const split = string.slice(0, -1).split('(');
-      const parsedFn = /** @type {EasingFunctionWithParams} */(eases[split[0]]);
-      return parsedFn ? easesLookups[string] = parsedFn(...split[1].split(',')) : none;
-    }
+    const split = string.slice(0, -1).split('(');
+    const hasParams = split.length > 1;
+    const name = hasParams ? split[0] : string;
+    const ease = Object.hasOwn(eases, name) && eases[name];
+    const isFactory = easeTypes[name] || name.includes('Back') || name.includes('Elastic');
+    if (!ease || hasParams && !isFactory) return none;
+    return easesLookups[string] = isFactory ? ease(...(hasParams ? split[1].split(',') : [])) : ease;
   };
-
-  const deprecated = ['steps(', 'irregular(', 'linear(', 'cubicBezier('];
 
   /**
    * @param  {EasingParam} ease
    * @return {EasingFunction}
    */
-  const parseEase = ease => {
-    if (isStr(ease)) {
-      for (let i = 0, l = deprecated.length; i < l; i++) {
-        if (stringStartsWith(ease, deprecated[i])) {
-          console.warn(`String syntax for \`ease: "${ease}"\` has been removed from the core and replaced by importing and passing the easing function directly: \`ease: ${ease}\``);
-          return none;
-        }
-      }
-    }
-    const easeFunc = isFnc(ease) ? ease : isStr(ease) ? parseEaseString(/** @type {String} */(ease)) : none;
-    return easeFunc;
-  };
+  const parseEase = ease => isFnc(ease) ? ease : isStr(ease) ? parseEaseString(/** @type {String} */(ease)) : none;
 
   
 
-  // Defines decomposed values target objects only once and mutate their properties later to avoid GC
-  // TODO: Maybe move the objects creation to values.js and use the decompose function to create the base object
-  const fromTargetObject = createDecomposedValueTargetObject();
-  const toTargetObject = createDecomposedValueTargetObject();
-  const inlineStylesStore = {};
-  const toFunctionStore = { func: null };
-  const fromFunctionStore = { func: null };
-  const keyframesTargetArray = [null];
-  const fastSetValuesArray = [null, null];
-  /** @type {TweenKeyValue} */
-  const keyObjectTarget = { to: null };
+  // Use a named slot for inlineValueStore so numeric originals do not slow later updates.
+  /** @type {InlineValueStore} */
+  const inlineValueStore = Object.create(null);
+  inlineValueStore.value = noOriginalValueSymbol;
 
-  let tweenId = 0;
   let JSAnimationId = 0;
-  let keyframes;
-  /** @type {TweenParamsOptions & TweenValues} */
-  let key;
+
+  /**
+   * Divides the duration of an animation between its keyframes
+   * The last keyframe takes the rest, so the parts rounded to 7 decimals add up to the duration.
+   *
+   * @param {Number} duration
+   * @param {Number} index
+   * @param {Number} length
+   * @return {Number}
+   */
+  const getKeyframeDuration = (duration, index, length) => {
+    const part = duration / length;
+    return index < length - 1 ? part : duration - (length - 1) * fromMs(toMs(part));
+  };
 
   /**
    * @param {DurationKeyframes | PercentageKeyframes} keyframes
@@ -3629,10 +3906,16 @@
     /** @type {AnimationParams} */
     const properties = {};
     if (isArr(keyframes)) {
-      const propertyNames = [].concat(.../** @type {DurationKeyframes} */(keyframes).map(key => Object.keys(key))).filter(isKey);
-      for (let i = 0, l = propertyNames.length; i < l; i++) {
-        const propName = propertyNames[i];
-        const propArray = /** @type {DurationKeyframes} */(keyframes).map(key => {
+      const frames = /** @type {DurationKeyframes} */(keyframes);
+      // Store the names in properties directly instead of a filtered array and a Set.
+      for (let i = 0, l = frames.length; i < l; i++) {
+        const frame = frames[i];
+        for (let name in frame) {
+          if (isKey(name)) properties[name] = null;
+        }
+      }
+      for (let propName in properties) {
+        const propArray = frames.map(key => {
           /** @type {TweenKeyValue} */
           const newKey = {};
           for (let p in key) {
@@ -3662,25 +3945,24 @@
           if (isKey(name)) {
             let propArray = /** @type {Array} */(properties[name]);
             if (!propArray) propArray = properties[name] = [];
-            const duration = offset * totalDuration;
-            let length = propArray.length;
-            let prevKey = propArray[length - 1];
+            // End each keyframe on a rounded time, so the rounded durations add up to the total.
+            const duration = fromMs(toMs(offset * totalDuration));
+            const length = propArray.length;
             const keyObj = { to: prop[name] };
             let durProgress = 0;
             for (let i = 0; i < length; i++) {
               durProgress += propArray[i].duration;
             }
             if (length === 1) {
-              keyObj.from = prevKey.to;
+              keyObj.from = propArray[0].to;
             }
             if (prop.ease) {
               keyObj.ease = prop.ease;
             }
-            keyObj.duration = duration - (length ? durProgress : 0);
+            keyObj.duration = duration - durProgress;
             propArray.push(keyObj);
           }
         }
-        return key;
       });
 
       for (let name in properties) {
@@ -3706,6 +3988,108 @@
     }
 
     return properties;
+  };
+
+  /**
+   * Ends each tween that ends with its iteration on the iteration duration, then sets _hasSharedProgress and _hasSimpleTweens from the tween list.
+   * @param {JSAnimation} animation
+   * @param {Number} iterationDuration
+   */
+  const initTweens = (animation, iterationDuration) => {
+    const head = animation._head;
+    // Share the ease when every tween has one timing, the identity ease has no call to save.
+    // Shared progress holds while every tween keeps _changeDuration equal to _updateDuration.
+    let shared = !!(head && head._next && head._ease !== none);
+    // Simple tweens lerp a number into a JavaScript object, directly or through an adapter setter, with no keyframe,
+    // sibling or blend, so they take renderSimpleTweens and skip the gate clauses of the general loop.
+    let simple = !!head;
+    let previous = null;
+    let tween = head;
+    while (tween) {
+      // End a tween that ends with its iteration at the iteration duration itself, so a render at the duration gives its end value.
+      const duration = iterationDuration - tween._startTime;
+      if (tween._changeDuration === tween._updateDuration && abs(duration - tween._updateDuration) <= minValue) tween._changeDuration = tween._updateDuration = duration;
+      if (shared && (
+        tween._ease !== head._ease ||
+        tween._startTime !== head._startTime ||
+        tween._updateDuration !== head._updateDuration
+      )) shared = false;
+      if (simple && (
+        tween._valueType !== valueTypes.NUMBER ||
+        tween._tweenType !== tweenTypes.OBJECT ||
+        tween._composition === compositionTypes.blend ||
+        tween._isOverridden ||
+        (previous && previous.target === tween.target && previous.property === tween.property)
+      )) simple = false;
+      previous = tween;
+      tween = tween._next;
+    }
+    animation._hasSharedProgress = shared;
+    animation._hasSimpleTweens = simple;
+  };
+
+  /**
+   * Stretches an animation, or a timer of a timeline, to a duration in ms and scales its tweens.
+   * @param  {JSAnimation|Timer} animation
+   * @param  {Number} duration
+   * @return {Number|undefined} The time scale when the duration changed
+   */
+  const stretchAnimation = (animation, duration) => {
+    const timeScale = stretchTimer(animation, duration);
+    if (!isUnd(timeScale)) forEachChildren(animation, (/** @type {Tween} */tween) => {
+      // Rounding is necessary here to minimize floating point errors
+      // Round the end of a tween and derive its durations from it, so a tween that ends with its iteration ends on the rounded iteration duration.
+      const startTime = roundTime(tween._startTime * timeScale);
+      tween._updateDuration = roundTime((tween._startTime + tween._updateDuration) * timeScale) - startTime || minValue;
+      tween._changeDuration = roundTime((tween._startTime + tween._changeDuration) * timeScale) - startTime || minValue;
+      tween._currentTime *= timeScale;
+      tween._startTime = startTime;
+      tween._keyStart = roundTime(tween._keyStart * timeScale);
+      tween._keyEnd = roundTime(tween._keyEnd * timeScale);
+    });
+    return timeScale;
+  };
+
+  /**
+   * Resolves the function-based values of an animation again.
+   * @param {JSAnimation} animation
+   */
+  const refreshTweens = animation => {
+    forEachChildren(animation, (/** @type {Tween} */tween) => {
+      const toFunc = tween._toFunc;
+      const fromFunc = tween._fromFunc;
+      // Treat noop as a literal start value so only a real _fromFunc runs again.
+      const hasFromFunc = fromFunc && fromFunc !== noop;
+      if (toFunc || hasFromFunc) {
+        // Set NaN so the tween writes its new values at the next render.
+        tween._currentTime = NaN;
+        // When only toFunc exists, get from value from target
+        setFromValue(tween, hasFromFunc ? fromFunc() : getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType));
+        if (toFunc) {
+          const computedToValue = toFunc();
+          const toValue = isObj(computedToValue) && !isUnd(computedToValue.to) ? computedToValue.to : computedToValue;
+          if (isArr(toValue)) {
+            const { t, n, u, o, d } = decomposeRawValue(toValue[0]);
+            let number = n;
+            if (u !== tween._unit && tween.target[isDomSymbol]) {
+              number = convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true);
+            }
+            tween._fromNumbers = cloneArray(d);
+            tween._fromNumber = o ? getRelativeValue(tween._fromNumber, number, o) : number;
+            decomposeRawValue(toValue[1]);
+          } else {
+            decomposeRawValue(toValue);
+          }
+          const { d, s, o, n } = decomposedOriginalValue;
+          tween._toNumbers = cloneArray(d);
+          tween._strings = cloneArray(s);
+          // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
+          tween._toNumber = o ? getRelativeValue(tween._fromNumber, n, o) : n;
+        }
+      }
+    });
+    // This forces setter animations to render once
+    if (animation._duration === minValue) animation.restart();
   };
 
   class JSAnimation extends Timer {
@@ -3734,6 +4118,11 @@
       this._head;
       /** @type {Tween} */
       this._tail;
+      // Define both flags before the loop, composition clears them while the tweens are created.
+      /** @type {Boolean} */
+      this._hasSharedProgress = false;
+      /** @type {Boolean} */
+      this._hasSimpleTweens = false;
 
       ++JSAnimationId;
 
@@ -3760,6 +4149,9 @@
       const animEase = setValue(ease, animDefaults.ease);
       const animPlaybackEase = setValue(playbackEase, animDefaults.playbackEase);
       const parsedAnimPlaybackEase = animPlaybackEase ? parseEase(animPlaybackEase) : null;
+      // Set the playback ease before the tweens, the timeline reads it to compose them.
+      /** @type {EasingFunction} */
+      this._ease = parsedAnimPlaybackEase;
       const hasSpring = !isUnd(/** @type {Spring} */(animEase).ease);
       const tEasing = hasSpring ? /** @type {Spring} */(animEase).ease : setValue(ease, parsedAnimPlaybackEase ? 'linear' : animDefaults.ease);
       const tDuration = hasSpring ? /** @type {Spring} */(animEase).settlingDuration : setValue(duration, animDefaults.duration);
@@ -3767,24 +4159,21 @@
       const tModifier = modifier || animDefaults.modifier;
       // If no composition is defined and the targets length is high (>= 1000) set the composition to 'none' (0) for faster tween creation
       const tComposition = isUnd(composition) && targetsLength >= K ? compositionTypes.none : !isUnd(composition) ? composition : animDefaults.composition;
-      // const absoluteOffsetTime = this._offset;
-      const absoluteOffsetTime = this._offset + (parent ? parent._offset : 0);
       // This allows targeting the current animation in the spring onComplete callback
       if (hasSpring) /** @type {Spring} */(animEase).parent = this;
 
+      const animationMuted = this.muted;
+
       let iterationDuration = NaN;
       let iterationDelay = NaN;
-      let animationAnimationLength = 0;
       let shouldTriggerRender = 0;
+
+      const tl = allTargets || parsedTargets;
 
       for (let targetIndex = 0; targetIndex < targetsLength; targetIndex++) {
 
         const target = parsedTargets[targetIndex];
         const ti = index || targetIndex;
-        const tl = allTargets || parsedTargets;
-
-        let lastTransformGroupIndex = NaN;
-        let lastTransformGroupLength = NaN;
 
         for (let p in params) {
 
@@ -3795,323 +4184,320 @@
 
             const propName = sanitizePropertyName(p, target, tweenType);
 
-            let propValue = params[p];
-
+            const propValue = /** @type {TweenPropValue} */(params[p]);
             const isPropValueArray = isArr(propValue);
 
+            /** @type {Array<TweenPropValue>} */
+            let keyframes = null;
+            let firstFromValue;
+            let firstToValue;
+            let hasFirstFrameValues = false;
+
             if (fastSet && !isPropValueArray) {
-              fastSetValuesArray[0] = propValue;
-              fastSetValuesArray[1] = propValue;
-              propValue = fastSetValuesArray;
+              firstFromValue = firstToValue = propValue;
+              hasFirstFrameValues = true;
             }
 
             // TODO: Allow nested keyframes inside ObjectValue value (prop: { to: [.5, 1, .75, 2, 3] })
-            // Normalize property values to valid keyframe syntax:
-            // [x, y] to [{to: [x, y]}] or {to: x} to [{to: x}] or keep keys syntax [{}, {}, {}...]
-            // const keyframes = isArr(propValue) ? propValue.length === 2 && !isObj(propValue[0]) ? [{ to: propValue }] : propValue : [propValue];
             if (isPropValueArray) {
               const arrayLength = /** @type {Array} */(propValue).length;
               const isNotObjectValue = !isObj(propValue[0]);
-              // Convert [x, y] to [{to: [x, y]}]
-              if (arrayLength === 2 && isNotObjectValue) {
-                keyObjectTarget.to = /** @type {TweenParamValue} */(/** @type {unknown} */(propValue));
-                keyframesTargetArray[0] = keyObjectTarget;
-                keyframes = keyframesTargetArray;
-              // Convert [x, y, z] to [[x, y], z]
-              } else if (arrayLength > 2 && isNotObjectValue) {
+              if (arrayLength > 2 && isNotObjectValue) {
+                // Read propValue before resolving frames so its getters keep their original order.
                 keyframes = [];
                 /** @type {Array.<Number>} */(propValue).forEach((v, i) => {
                   if (!i) {
-                    fastSetValuesArray[0] = v;
+                    firstFromValue = v;
                   } else if (i === 1) {
-                    fastSetValuesArray[1] = v;
-                    keyframes.push(fastSetValuesArray);
+                    firstToValue = v;
+                    hasFirstFrameValues = true;
+                    keyframes.push(v);
                   } else {
                     keyframes.push(v);
                   }
                 });
-              } else {
-                keyframes = /** @type {Array.<TweenKeyValue>} */(propValue);
+              } else if (arrayLength !== 2 || !isNotObjectValue) {
+                keyframes = /** @type {Array.<TweenPropValue>} */(propValue);
               }
-            } else {
-              keyframesTargetArray[0] = propValue;
-              keyframes = keyframesTargetArray;
             }
 
-            let siblings = null;
             let prevTween = null;
-            let firstTweenChangeStartTime = NaN;
+            let prevKeyTween = null;
             let lastTweenChangeEndTime = 0;
             let tweenIndex = 0;
+            let firstTween = null;
 
-            for (let l = keyframes.length; tweenIndex < l; tweenIndex++) {
+            for (let l = keyframes ? keyframes.length : 1; tweenIndex < l; tweenIndex++) {
 
-              const keyframe = keyframes[tweenIndex];
+              const keyframe = keyframes ? keyframes[tweenIndex] : propValue;
+              const isFirstFrameValues = !tweenIndex && hasFirstFrameValues;
+              /** @type {TweenParamsOptions & TweenValues} */
+              let key = !isFirstFrameValues && isObj(keyframe) ?
+                /** @type {TweenParamsOptions & TweenValues} */(keyframe) : null;
 
-              if (isObj(keyframe)) {
-                key = keyframe;
-              } else {
-                keyObjectTarget.to = /** @type {TweenParamValue} */(keyframe);
-                key = keyObjectTarget;
-              }
-
-              toFunctionStore.func = null;
-              fromFunctionStore.func = null;
-
-              const computedComposition = getFunctionValue(setValue(key.composition, tComposition), target, ti, tl, null, null);
-              const tweenComposition = isNum(computedComposition) ? computedComposition : compositionTypes[computedComposition];
-              if (!siblings && tweenComposition !== compositionTypes.none) siblings = getTweenSiblings(target, propName);
+              const computedComposition = getFunctionValue(setValue(key?.composition, tComposition), target, ti, tl, null);
+              let tweenComposition = isNum(computedComposition) ? computedComposition : compositionNames[computedComposition];
+              const tweenMuted = animationMuted || !!key?.muted;
+              // A muted tween keeps its timing and its place in the tween list but joins no sibling list.
+              if (tweenMuted) tweenComposition = compositionTypes.none;
               // Timelines pass the last sibling tween if it belongs to the same timeline
               // Standalone animations only pass prevTween when the property has multiple keyframes
-              const tailTween = siblings ? siblings._tail : null;
+              const tailTween = tweenComposition !== compositionTypes.none ? getReplaceLookups(target)[propName] : null;
               const prevSiblingTween = parent && tailTween && tailTween.parent.parent === parent ? tailTween : prevTween;
-              const computedToValue = getFunctionValue(key.to, target, ti, tl, toFunctionStore, prevSiblingTween);
+              // Sample the previous child where the tween starts, before its delay for a delay function and with it for the value functions.
+              const isSampled = prevSiblingTween && prevSiblingTween.parent !== this;
+              let sampledTime = isSampled ? parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime) : NaN;
+              // Default delay value should only be applied to the first tween
+              let tweenDelay = toMs(getFunctionValue(setValue(key?.delay, (!tweenIndex ? tDelay : 0)), target, ti, tl, prevSiblingTween));
+              if (isSampled) sampledTime = parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime + tweenDelay, sampledTime);
+              const rawToValue = isFirstFrameValues ? firstToValue : key ? key.to : keyframe;
+              let toFunc = isFirstFrameValues ? null : getValueResolver(rawToValue, target, ti, tl, prevSiblingTween);
+              let computedToValue = toFunc ? toFunc() : rawToValue;
 
               let tweenToValue;
               // Allows function based values to return an object syntax value ({to: v})
-              if (isObj(computedToValue) && !isUnd(computedToValue.to)) {
+              if (!isFirstFrameValues && isObj(computedToValue) && !isUnd(computedToValue.to)) {
+                // Keep the delay read before the call when the keyframe sets none, so a delay function runs once.
+                tweenDelay = isUnd(computedToValue.delay) && isUnd(key?.delay) ? tweenDelay : toMs(getFunctionValue(setValue(computedToValue.delay, !tweenIndex ? tDelay : 0), target, ti, tl, prevSiblingTween));
+                // Sample again at the delay of the object, and call the function again when the sample moves.
+                if (isSampled && parent.sampleAtCut(prevSiblingTween, this, lastTweenChangeEndTime + tweenDelay, sampledTime) !== sampledTime && toFunc) computedToValue = toFunc();
                 key = computedToValue;
                 tweenToValue = computedToValue.to;
               } else {
                 tweenToValue = computedToValue;
               }
-              const tweenFromValue = getFunctionValue(key.from, target, ti, tl, fromFunctionStore, prevSiblingTween);
-              const easeToParse = key.ease || tEasing;
+              const rawFromValue = key?.from;
+              let fromFunc = getValueResolver(rawFromValue, target, ti, tl, prevSiblingTween);
+              const tweenFromValue = fromFunc ? fromFunc() : rawFromValue;
+              const easeToParse = key?.ease || tEasing;
 
-              const easeFunctionResult = getFunctionValue(easeToParse, target, ti, tl, null, prevSiblingTween);
+              const easeFunctionResult = getFunctionValue(easeToParse, target, ti, tl, prevSiblingTween);
               const keyEasing = isFnc(easeFunctionResult) || isStr(easeFunctionResult) ? easeFunctionResult : easeToParse;
 
               const hasSpring = !isUnd(keyEasing) && !isUnd(/** @type {Spring} */(keyEasing).ease);
               const tweenEasing = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
               // Calculate default individual keyframe duration by dividing the tl of keyframes
-              const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing).settlingDuration : getFunctionValue(setValue(key.duration, (l > 1 ? getFunctionValue(tDuration, target, ti, tl, null, prevSiblingTween) / l : tDuration)), target, ti, tl, null, prevSiblingTween);
-              // Default delay value should only be applied to the first tween
-              const tweenDelay = getFunctionValue(setValue(key.delay, (!tweenIndex ? tDelay : 0)), target, ti, tl, null, prevSiblingTween);
+              const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing)._settlingDuration : toMs(getFunctionValue(setValue(key?.duration, (l > 1 ? getKeyframeDuration(getFunctionValue(tDuration, target, ti, tl, prevSiblingTween), tweenIndex, l) : tDuration)), target, ti, tl, prevSiblingTween));
               // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
-              const tweenModifier = key.modifier || tModifier;
-              const hasFromvalue = !isUnd(tweenFromValue);
-              const hasToValue = !isUnd(tweenToValue);
+              const tweenModifier = key?.modifier || tModifier;
+              const hasFromValue = !isUnd(tweenFromValue);
+              const hasToValue = isFirstFrameValues || !isUnd(tweenToValue);
               const isFromToArray = isArr(tweenToValue);
-              const isFromToValue = isFromToArray || (hasFromvalue && hasToValue);
-              // Capture the update-start in local time, the previous sibling's end for keyframes after the first, zero for the first keyframe. Used to derive a precision-matched _absoluteUpdateStartTime below.
-              const tweenUpdateStartLocal = prevTween ? lastTweenChangeEndTime : 0;
-              const tweenStartTime = prevTween ? lastTweenChangeEndTime + tweenDelay : tweenDelay;
-              // Rounding is necessary here to minimize floating point errors when working in seconds
-              const absoluteStartTime = round$1(absoluteOffsetTime + tweenStartTime, 12);
-              // Match the rounding pattern of prevSibling._absoluteEndTime so the composition overlap check compares cleanly when keyframes touch at a boundary.
-              const absoluteUpdateStartTime = round$1(absoluteOffsetTime + tweenUpdateStartLocal, 12);
+              const isFromToValue = isFirstFrameValues || isFromToArray || (hasFromValue && hasToValue);
+              // prevTween skips muted keyframes, so only the index tells a first keyframe from a later one.
+              const tweenStartTime = tweenIndex ? lastTweenChangeEndTime + tweenDelay : tweenDelay;
 
               // Force a onRender callback if the animation contains at least one from value and autoplay is set to false
-              if (!shouldTriggerRender && (hasFromvalue || isFromToArray)) shouldTriggerRender = 1;
+              if (!shouldTriggerRender && !tweenMuted && (hasFromValue || isFromToArray || isFirstFrameValues)) shouldTriggerRender = 1;
 
               let prevSibling = prevTween;
-
-              if (tweenComposition !== compositionTypes.none) {
-                let nextSibling = siblings._head;
-                // Walk prior siblings up to the new tween, skipping overridden ones so the chain resolves to the latest live value instead of stopping at the first override.
-                while (nextSibling && nextSibling._absoluteStartTime <= absoluteStartTime) {
-                  if (!nextSibling._isOverridden) prevSibling = nextSibling;
-                  nextSibling = nextSibling._nextRep;
-                  // Overrides all the next siblings if the next sibling starts at the same time of after as the new tween start time
-                  if (nextSibling && nextSibling._absoluteStartTime >= absoluteStartTime) {
-                    while (nextSibling) {
-                      overrideTween(nextSibling);
-                      // This will ends both the current while loop and the upper one once all the next sibllings have been overriden
-                      nextSibling = nextSibling._nextRep;
-                    }
-                  }
-                }
-              }
+              if (!prevTween && tweenComposition !== compositionTypes.none) prevSibling = getPreviousSibling(target, propName, this, tweenStartTime);
 
               // Decompose values
+              /** @type {valueTypes} */
+              let fromType, toType;
+              /** @type {Number} */
+              let fromNumber, toNumber;
+              /** @type {String} */
+              let fromUnit, toUnit, fromOperator, toOperator;
+              /** @type {TweenDecomposedValue['d']} */
+              let fromNumbers, toNumbers;
+              /** @type {TweenDecomposedValue['s']} */
+              let fromStrings, toStrings;
+              /** @type {InlineValueStore['value']} */
+              let inlineValue = noOriginalValueSymbol;
               if (isFromToValue) {
-                decomposeRawValue(isFromToArray ? getFunctionValue(tweenToValue[0], target, ti, tl, fromFunctionStore, prevSiblingTween) : tweenFromValue, fromTargetObject);
-                decomposeRawValue(isFromToArray ? getFunctionValue(tweenToValue[1], target, ti, tl, toFunctionStore, prevSiblingTween) : tweenToValue, toTargetObject);
+                const fromValue = isFirstFrameValues ? firstFromValue : isFromToArray ? tweenToValue[0] : tweenFromValue;
+                const fromValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(fromValue, target, ti, tl, prevSiblingTween) : null;
+                if (fromValueFunc) fromFunc = fromValueFunc;
+                ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposeRawValue(fromValueFunc ? fromValueFunc() : fromValue));
+                const toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
+                const toValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(toValue, target, ti, tl, prevSiblingTween) : null;
+                if (toValueFunc) toFunc = toValueFunc;
+                ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(toValueFunc ? toValueFunc() : toValue));
                 // Needed to force an inline style registration
-                const originalValue = getOriginalAnimatableValue(target, propName, tweenType, inlineStylesStore);
-                if (fromTargetObject.t === valueTypes.NUMBER) {
-                  if (prevSibling) {
-                    if (prevSibling._valueType === valueTypes.UNIT) {
-                      fromTargetObject.t = valueTypes.UNIT;
-                      fromTargetObject.u = prevSibling._unit;
-                    }
-                  } else {
-                    decomposeRawValue(
-                      originalValue,
-                      decomposedOriginalValue
-                    );
-                    if (decomposedOriginalValue.t === valueTypes.UNIT) {
-                      fromTargetObject.t = valueTypes.UNIT;
-                      fromTargetObject.u = decomposedOriginalValue.u;
-                    }
+                // Capture originalValue only once so later keyframes do not replace the value used for restoration.
+                const originalValue = prevTween ? undefined : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
+                if (!prevTween) {
+                  inlineValue = inlineValueStore.value;
+                }
+                if (fromType === valueTypes.NUMBER) {
+                  if (!prevSibling) decomposeRawValue(originalValue);
+                  if ((prevSibling ? prevSibling._valueType : decomposedOriginalValue.t) === valueTypes.UNIT) {
+                    fromType = valueTypes.UNIT;
+                    fromUnit = prevSibling ? prevSibling._unit : decomposedOriginalValue.u;
                   }
                 }
               } else {
                 if (hasToValue) {
-                  decomposeRawValue(tweenToValue, toTargetObject);
+                  decomposeRawValue(tweenToValue);
+                } else if (prevTween) {
+                  decomposeTweenValue(prevTween);
                 } else {
-                  if (prevTween) {
-                    decomposeTweenValue(prevTween, toTargetObject);
-                  } else {
-                    // No need to get and parse the original value if the tween is part of a timeline and has a previous sibling part of the same timeline
-                    decomposeRawValue(parent && prevSibling && prevSibling.parent.parent === parent ? prevSibling._value :
-                    getOriginalAnimatableValue(target, propName, tweenType, inlineStylesStore), toTargetObject);
+                  // No need to get and parse the original value if the tween is part of a timeline and has a previous sibling part of the same timeline
+                  const useSibling = parent && prevSibling && prevSibling.parent.parent === parent;
+                  const originalValue = useSibling ? prevSibling._value : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
+                  if (!useSibling) {
+                    inlineValue = inlineValueStore.value;
                   }
+                  decomposeRawValue(originalValue);
                 }
-                if (hasFromvalue) {
-                  decomposeRawValue(tweenFromValue, fromTargetObject);
+                ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposedOriginalValue);
+                if (hasFromValue) {
+                  decomposeRawValue(tweenFromValue);
+                } else if (prevTween) {
+                  decomposeTweenValue(prevTween);
                 } else {
-                  if (prevTween) {
-                    decomposeTweenValue(prevTween, fromTargetObject);
-                  } else {
-                    // No need to get and parse the original value if the tween is part of a timeline and has a previous sibling part of the same timeline
-                    decomposeRawValue(parent && prevSibling && prevSibling.parent.parent === parent ? prevSibling._value :
-                    getOriginalAnimatableValue(target, propName, tweenType, inlineStylesStore), fromTargetObject);
+                  // No need to get and parse the original value if the tween is part of a timeline and has a previous sibling part of the same timeline
+                  const useSibling = parent && prevSibling && prevSibling.parent.parent === parent;
+                  const originalValue = useSibling ? prevSibling._value : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
+                  if (!useSibling) {
+                    inlineValue = inlineValueStore.value;
                   }
+                  decomposeRawValue(originalValue);
                 }
+                ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposedOriginalValue);
               }
 
               // Apply operators
-              if (fromTargetObject.o) {
-                fromTargetObject.n = getRelativeValue(
-                  !prevSibling ? decomposeRawValue(
-                    getOriginalAnimatableValue(target, propName, tweenType, inlineStylesStore),
-                    decomposedOriginalValue
-                  ).n : prevSibling._toNumber,
-                  fromTargetObject.n,
-                  fromTargetObject.o
-                );
+              if (fromOperator) {
+                let originalNumber;
+                if (!prevSibling) {
+                  const originalValue = getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
+                  inlineValue = inlineValueStore.value;
+                  originalNumber = decomposeRawValue(originalValue).n;
+                } else {
+                  originalNumber = prevSibling._toNumber;
+                }
+                fromNumber = getRelativeValue(originalNumber, fromNumber, fromOperator);
               }
 
-              if (toTargetObject.o) {
-                toTargetObject.n = getRelativeValue(fromTargetObject.n, toTargetObject.n, toTargetObject.o);
+              if (toOperator) {
+                toNumber = getRelativeValue(fromNumber, toNumber, toOperator);
               }
 
-              // Values omogenisation in cases of type difference between "from" and "to"
-              if (fromTargetObject.t !== toTargetObject.t) {
-                if (fromTargetObject.t === valueTypes.COMPLEX || toTargetObject.t === valueTypes.COMPLEX) {
-                  const complexValue = fromTargetObject.t === valueTypes.COMPLEX ? fromTargetObject : toTargetObject;
-                  const notComplexValue = fromTargetObject.t === valueTypes.COMPLEX ? toTargetObject : fromTargetObject;
-                  notComplexValue.t = valueTypes.COMPLEX;
-                  notComplexValue.s = cloneArray(complexValue.s);
-                  notComplexValue.d = complexValue.d.map(() => notComplexValue.n);
-                } else if (fromTargetObject.t === valueTypes.UNIT || toTargetObject.t === valueTypes.UNIT) {
-                  const unitValue = fromTargetObject.t === valueTypes.UNIT ? fromTargetObject : toTargetObject;
-                  const notUnitValue = fromTargetObject.t === valueTypes.UNIT ? toTargetObject : fromTargetObject;
-                  notUnitValue.t = valueTypes.UNIT;
-                  notUnitValue.u = unitValue.u;
-                } else if (fromTargetObject.t === valueTypes.COLOR || toTargetObject.t === valueTypes.COLOR) {
-                  const colorValue = fromTargetObject.t === valueTypes.COLOR ? fromTargetObject : toTargetObject;
-                  const notColorValue = fromTargetObject.t === valueTypes.COLOR ? toTargetObject : fromTargetObject;
-                  notColorValue.t = valueTypes.COLOR;
-                  notColorValue.d = colorValue.d.map(() => 0);
+              // Values homogenization in cases of type difference between "from" and "to"
+              if (fromType !== toType) {
+                if (fromType === valueTypes.COMPLEX || toType === valueTypes.COMPLEX) {
+                  if (fromType === valueTypes.COMPLEX) {
+                    toStrings = cloneArray(fromStrings);
+                    toNumbers = fromNumbers.map(() => toNumber);
+                  } else {
+                    fromStrings = cloneArray(toStrings);
+                    fromNumbers = toNumbers.map(() => fromNumber);
+                  }
+                  fromType = toType = valueTypes.COMPLEX;
+                } else if (fromType === valueTypes.UNIT || toType === valueTypes.UNIT) {
+                  if (fromType === valueTypes.UNIT) toUnit = fromUnit;
+                  else fromUnit = toUnit;
+                  fromType = toType = valueTypes.UNIT;
+                } else {
+                  // Default to opaque black so a number side never drags alpha to transparent.
+                  if (fromType === valueTypes.COLOR) toNumbers = [0, 0, 0, 1];
+                  else fromNumbers = [0, 0, 0, 1];
+                  fromType = toType = valueTypes.COLOR;
                 }
               }
 
               // Unit conversion
-              if (fromTargetObject.u !== toTargetObject.u) {
-                let valueToConvert = toTargetObject.u ? fromTargetObject : toTargetObject;
-                valueToConvert = convertValueUnit(/** @type {DOMTarget} */(target), valueToConvert, toTargetObject.u ? toTargetObject.u : fromTargetObject.u, false);
-                // TODO:
-                // convertValueUnit(target, to.u ? from : to, to.u ? to.u : from.u);
+              if (fromUnit !== toUnit) {
+                if (toUnit) {
+                  fromNumber = convertValueUnit(/** @type {DOMTarget} */(target), fromNumber, fromUnit, toUnit, fromType);
+                  fromUnit = toUnit;
+                } else {
+                  toNumber = convertValueUnit(/** @type {DOMTarget} */(target), toNumber, toUnit, fromUnit, toType);
+                  toUnit = fromUnit;
+                }
               }
 
               // Fill in non existing complex values
-              if (toTargetObject.d && fromTargetObject.d && (toTargetObject.d.length !== fromTargetObject.d.length)) {
-                const longestValue = fromTargetObject.d.length > toTargetObject.d.length ? fromTargetObject : toTargetObject;
-                const shortestValue = longestValue === fromTargetObject ? toTargetObject : fromTargetObject;
+              if (toNumbers && fromNumbers && (toNumbers.length !== fromNumbers.length)) {
                 // TODO: Check if n should be used instead of 0 for default complex values
-                shortestValue.d = longestValue.d.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(shortestValue.d[i]) ? 0 : shortestValue.d[i]);
-                shortestValue.s = cloneArray(longestValue.s);
+                if (fromNumbers.length > toNumbers.length) {
+                  toNumbers = fromNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(toNumbers[i]) ? 0 : toNumbers[i]);
+                  toStrings = cloneArray(fromStrings);
+                } else {
+                  fromNumbers = toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(fromNumbers[i]) ? 0 : fromNumbers[i]);
+                  fromStrings = cloneArray(toStrings);
+                }
               }
 
               // Tween factory
 
-              // Rounding is necessary here to minimize floating point errors when working in seconds
-              const tweenUpdateDuration = round$1(+tweenDuration || minValue, 12);
-
-              // Copy the value of the iniline style if it exist and imediatly nullify it to prevents false positive on other targets
-              let inlineValue = inlineStylesStore[propName];
-              if (!isNil(inlineValue)) inlineStylesStore[propName] = null;
+              const tweenUpdateDuration = tweenDuration || minValue;
 
               // Resolve the adapter setter once so render skips the lookup per frame.
               const tweenSetter = adapterProp ? adapterProp.set : null;
 
-              // Rounding is necessary here to minimize floating point errors when working in seconds
-              lastTweenChangeEndTime = round$1(tweenStartTime + tweenUpdateDuration, 12);
-
-              const fromD = fromTargetObject.d;
-              const toD = toTargetObject.d;
-              const toS = toTargetObject.s;
+              // Rounding is necessary here to minimize floating point errors of decimal times
+              lastTweenChangeEndTime = round$1(tweenStartTime + tweenUpdateDuration, 7);
 
               /** @type {Tween} */
               const tween = {
                 parent: this,
-                id: tweenId++,
                 property: propName,
                 target: target,
                 _value: null,
-                _toFunc: toFunctionStore.func,
-                _fromFunc: fromFunctionStore.func,
+                _toFunc: toFunc,
+                // Store noop in _fromFunc for a literal start value so no tween needs a _hasFromValue field.
+                _fromFunc: fromFunc || (hasFromValue || isFromToArray || isFirstFrameValues ? noop : null),
                 _ease: parseEase(tweenEasing),
-                _fromNumbers: fromD ? cloneArray(fromD) : emptyArray,
-                _toNumbers: toD ? cloneArray(toD) : emptyArray,
-                _strings: toS ? cloneArray(toS) : emptyArray,
-                _fromNumber: fromTargetObject.n,
-                _toNumber: toTargetObject.n,
-                _numbers: fromD ? cloneArray(fromD) : emptyArray, // For additive tween and animatables
-                _number: fromTargetObject.n, // For additive tween and animatables
-                _unit: toTargetObject.u,
+                _fromNumbers: fromNumbers ? cloneArray(fromNumbers) : emptyArray,
+                _toNumbers: toNumbers ? cloneArray(toNumbers) : emptyArray,
+                _strings: toStrings ? cloneArray(toStrings) : emptyArray,
+                _fromNumber: fromNumber,
+                _toNumber: toNumber,
+                _numbers: fromNumbers ? cloneArray(fromNumbers) : emptyArray, // For additive tween and animatables
+                _number: fromNumber, // For additive tween and animatables
+                _unit: toUnit,
                 _modifier: tweenModifier,
                 _currentTime: 0,
                 _startTime: tweenStartTime,
-                _delay: +tweenDelay,
                 _updateDuration: tweenUpdateDuration,
                 _changeDuration: tweenUpdateDuration,
-                _absoluteStartTime: absoluteStartTime,
-                _absoluteUpdateStartTime: absoluteUpdateStartTime,
-                _absoluteEndTime: round$1(absoluteOffsetTime + lastTweenChangeEndTime, 12),
-                _hasFromValue: hasFromvalue || isFromToArray ? 1 : 0,
                 // NOTE: Investigate bit packing to stores ENUM / BOOL
                 _tweenType: tweenType,
                 _setter: tweenSetter,
-                _valueType: toTargetObject.t,
-                _composition: tweenComposition,
-                _isOverlapped: 0,
-                _isOverridden: 0,
-                _renderTransforms: 0,
+                _valueType: toType,
+                // Encode muting in fields the render gate reads, so render needs no mute check.
+                _composition: tweenMuted ? compositionTypes.muted : tweenComposition,
+                _isOverridden: tweenMuted ? overrideTypes.PERMANENT : overrideTypes.NONE,
+                _keyStart: prevKeyTween && tweenComposition !== compositionTypes.blend ? tweenStartTime : -Infinity,
+                _keyEnd: Infinity,
+                _prevSibling: null, // The previous owner of the property in a timeline, or the blend tween added before this one
                 _inlineValue: inlineValue,
-                _prevRep: null, // For replaced tween
-                _nextRep: null, // For replaced tween
-                _prevAdd: null, // For additive tween
-                _nextAdd: null, // For additive tween
                 _prev: null,
                 _next: null,
               };
 
               if (tweenComposition !== compositionTypes.none) {
-                composeTween(tween, siblings);
+                composeTween(tween);
               }
 
               // Pre-compute the tween end value for function-based value chaining (ie morphTo / scrambleText in keyframe arrays and timelines)
-              const vt = tween._valueType;
-              if (vt === valueTypes.COMPLEX) {
-                tween._value = composeComplexValue(tween, 1, -1);
-              } else if (vt === valueTypes.UNIT) {
-                tween._value = `${tweenModifier(tween._toNumber)}${tween._unit}`;
-              } else if (vt === valueTypes.COLOR) {
-                const d = toTargetObject.d;
-                tween._value = `rgba(${round$1(d[0], 0)},${round$1(d[1], 0)},${round$1(d[2], 0)},${d[3]})`;
-              } else {
-                tween._value = tweenModifier(tween._toNumber);
+              if (!tweenMuted) {
+                const vt = tween._valueType;
+                if (vt === valueTypes.COMPLEX) {
+                  tween._value = composeComplexValue(tween, 1, -1);
+                } else if (vt === valueTypes.UNIT) {
+                  tween._value = `${tweenModifier(tween._toNumber)}${tween._unit}`;
+                } else if (vt === valueTypes.COLOR) {
+                  tween._value = `rgba(${round$1(tweenModifier(toNumbers[0]), 0)},${round$1(tweenModifier(toNumbers[1]), 0)},${round$1(tweenModifier(toNumbers[2]), 0)},${tweenModifier(toNumbers[3])})`;
+                } else {
+                  tween._value = tweenModifier(tween._toNumber);
+                }
               }
 
-              if (isNaN(firstTweenChangeStartTime)) {
-                firstTweenChangeStartTime = tween._startTime;
-              }
+              if (!firstTween) firstTween = tween;
 
-              prevTween = tween;
-              animationAnimationLength++;
+              if (!tweenMuted) {
+                prevTween = tween;
+                // Hold the keyframe before a blend keyframe until the next one that replaces it, a blend adds to the property at every time.
+                if (tweenComposition !== compositionTypes.blend) {
+                  if (prevKeyTween) prevKeyTween._keyEnd = tweenStartTime;
+                  prevKeyTween = tween;
+                }
+              }
 
               addChild(this, tween);
 
@@ -4119,40 +4505,16 @@
 
             // Update animation timings with the added tweens properties
 
-            if (isNaN(iterationDelay) || firstTweenChangeStartTime < iterationDelay) {
-              iterationDelay = firstTweenChangeStartTime;
+            if (firstTween && (isNaN(iterationDelay) || firstTween._startTime < iterationDelay)) {
+              iterationDelay = firstTween._startTime;
             }
 
             if (isNaN(iterationDuration) || lastTweenChangeEndTime > iterationDuration) {
               iterationDuration = lastTweenChangeEndTime;
             }
 
-            // TODO: Find a way to inline tween._renderTransforms = 1 here
-            if (tweenType === tweenTypes.TRANSFORM) {
-              lastTransformGroupIndex = animationAnimationLength - tweenIndex;
-              lastTransformGroupLength = animationAnimationLength;
-            }
-
           }
 
-        }
-
-        // Set _renderTransforms to last transform property to correctly render the transforms list
-        if (!isNaN(lastTransformGroupIndex)) {
-          let i = 0;
-          forEachChildren(this, (/** @type {Tween} */tween) => {
-            if (i >= lastTransformGroupIndex && i < lastTransformGroupLength) {
-              tween._renderTransforms = 1;
-              if (tween._composition === compositionTypes.blend) {
-                forEachChildren(additive.animation, (/** @type {Tween} */additiveTween) => {
-                  if (additiveTween.id === tween.id) {
-                    additiveTween._renderTransforms = 1;
-                  }
-                });
-              }
-            }
-            i++;
-          });
         }
 
       }
@@ -4163,15 +4525,11 @@
 
       if (iterationDelay) {
         forEachChildren(this, (/** @type {Tween} */tween) => {
-          // If (startTime - delay) equals 0, this means the tween is at the begining of the animation so we need to trim the delay too
-          if (!(tween._startTime - tween._delay)) {
-            tween._delay -= iterationDelay;
-          }
           tween._startTime -= iterationDelay;
+          tween._keyStart -= iterationDelay;
+          tween._keyEnd -= iterationDelay;
         });
-        iterationDuration -= iterationDelay;
-      } else {
-        iterationDelay = 0;
+        iterationDuration = round$1(iterationDuration - iterationDelay, 7);
       }
 
       // Prevents iterationDuration to be NaN if no valid animatable props have been provided
@@ -4185,20 +4543,31 @@
       /** @type {String|Number} */
       this.id = !isUnd(id) ? id : JSAnimationId;
       /** @type {Number} */
-      this.duration = iterationDuration === minValue ? minValue : clampInfinity(((iterationDuration + this._loopDelay) * this.iterationCount) - this._loopDelay) || minValue;
+      this._duration = iterationDuration === minValue ? minValue : getTotalDuration(iterationDuration, this._loopDelay, this.iterationCount);
+      // Swap onRender for noop once so render never tests a mute flag.
       /** @type {Callback<this>} */
-      this.onRender = onRender || animDefaults.onRender;
-      /** @type {EasingFunction} */
-      this._ease = parsedAnimPlaybackEase;
+      this.onRender = animationMuted ? noop : onRender || animDefaults.onRender;
+      // Initialize the tweens in a module function, more constructor code can move setup to a slower V8 tier.
+      initTweens(this, iterationDuration);
       /** @type {Number} */
-      this._delay = iterationDelay;
+      this._delay = iterationDelay || 0;
       // NOTE: I'm keeping delay values separated from offsets in timelines because delays can override previous tweens and it could be confusing to debug a timeline with overridden tweens and no associated visible delays.
       // this._delay = parent ? 0 : iterationDelay;
       // this._offset += parent ? iterationDelay : 0;
       /** @type {Number} */
-      this.iterationDuration = iterationDuration;
+      this._iterationDuration = iterationDuration;
 
       if (!this._autoplay && shouldTriggerRender) this.onRender(this);
+    }
+
+    /**
+     * @return {this}
+     */
+    refresh() {
+      refreshTweens(this);
+      // Compose the timeline again so its later children start from the new values.
+      if (this.parent) /** @type {Timeline} */(this.parent).refreshTakeovers();
+      return this;
     }
 
     /**
@@ -4206,78 +4575,19 @@
      * @return {this}
      */
     stretch(newDuration) {
-      const currentDuration = this.duration;
-      if (currentDuration === normalizeTime(newDuration)) return this;
-      const timeScale = newDuration / currentDuration;
-      // NOTE: Find a better way to handle the stretch of an animation after stretch = 0
-      forEachChildren(this, (/** @type {Tween} */tween) => {
-        // Rounding is necessary here to minimize floating point errors
-        tween._updateDuration = normalizeTime(tween._updateDuration * timeScale);
-        tween._changeDuration = normalizeTime(tween._changeDuration * timeScale);
-        tween._currentTime *= timeScale;
-        tween._delay *= timeScale;
-        tween._startTime *= timeScale;
-        tween._absoluteStartTime *= timeScale;
-        tween._absoluteUpdateStartTime *= timeScale;
-        tween._absoluteEndTime *= timeScale;
-      });
-      return super.stretch(newDuration);
-    }
-
-    /**
-     * @return {this}
-     */
-    refresh() {
-      forEachChildren(this, (/** @type {Tween} */tween) => {
-        const toFunc = tween._toFunc;
-        const fromFunc = tween._fromFunc;
-        if (toFunc || fromFunc) {
-          if (fromFunc) {
-            decomposeRawValue(fromFunc(), fromTargetObject);
-            if (fromTargetObject.u !== tween._unit && tween.target[isDomSymbol]) {
-              convertValueUnit(/** @type {DOMTarget} */(tween.target), fromTargetObject, tween._unit, true);
-            }
-            tween._fromNumbers = cloneArray(fromTargetObject.d);
-            tween._fromNumber = fromTargetObject.n;
-          } else if (toFunc) {
-            // When only toFunc exists, get from value from target
-            decomposeRawValue(getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType), decomposedOriginalValue);
-            tween._fromNumbers = cloneArray(decomposedOriginalValue.d);
-            tween._fromNumber = decomposedOriginalValue.n;
-          }
-          if (toFunc) {
-            decomposeRawValue(toFunc(), toTargetObject);
-            tween._toNumbers = cloneArray(toTargetObject.d);
-            tween._strings = cloneArray(toTargetObject.s);
-            // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
-            tween._toNumber = toTargetObject.o ? getRelativeValue(tween._fromNumber, toTargetObject.n, toTargetObject.o) : toTargetObject.n;
-          }
-        }
-      });
-      // This forces setter animations to render once
-      if (this.duration === minValue) this.restart();
+      // Update the timeline of a child that stretches alone, a stretched timeline updates itself after its children.
+      if (!isUnd(stretchAnimation(this, normalizeTime(toMs(newDuration)))) && this.parent) /** @type {Timeline} */(this.parent).updateDurationAndTakeovers();
       return this;
     }
 
     /**
      * Cancel the animation and revert all the values affected by this animation to their original state
+     * @param {Boolean} [render] Pass false to restore the values without rendering the animation at 0
      * @return {this}
      */
-    revert() {
-      super.revert();
+    revert(render = true) {
+      super.revert(render);
       return revertValues(this);
-    }
-
-    /**
-     * @typedef {this & {then: null}} ResolvedJSAnimation
-     */
-
-    /**
-     * @param  {Callback<ResolvedJSAnimation>} [callback]
-     * @return Promise<this>
-     */
-    then(callback) {
-      return super.then(callback);
     }
 
   }
@@ -4291,13 +4601,31 @@
     if (globals.editor) {
       return globals.editor.addAnimation(targets, parameters);
     } else {
-      return new JSAnimation(targets, parameters, null, 0, false).init();
+      return new JSAnimation(targets, parameters).init();
     }
   };
 
   
 
   
+
+  /**
+   * @param {Timeline} timeline
+   * @param {Number} [duration]
+   */
+  const updateTimelineDuration = (timeline, duration) => {
+    if (isUnd(duration)) {
+      duration = 0;
+      for (let child = /** @type {Renderable} */(timeline._head); child; child = child._next) {
+        const end = child._offset + child._delay + child._duration;
+        if (end > duration) duration = end;
+      }
+    }
+    // Keep a duration below the rounding precision, a timeline stretched to 0 keeps a duration to divide by.
+    timeline._iterationDuration = duration = roundTime(duration);
+    timeline._duration = getTotalDuration(duration, timeline._loopDelay, timeline.iterationCount);
+    if (timeline.parent) updateTimelineDuration(timeline.parent);
+  };
 
   /**
    * Timeline's children offsets positions parser
@@ -4307,10 +4635,9 @@
    */
   const getPrevChildOffset = (timeline, timePosition) => {
     if (stringStartsWith(timePosition, '<')) {
-      const goToPrevAnimationOffset = timePosition[1] === '<';
       const prevAnimation = /** @type {Tickable} */(timeline._tail);
-      const prevOffset = prevAnimation ? prevAnimation._offset + prevAnimation._delay : 0;
-      return goToPrevAnimationOffset ? prevOffset : prevOffset + prevAnimation.duration;
+      // Start at 0 without a previous child, so '<' reads no duration of a missing child.
+      return prevAnimation ? round$1(prevAnimation._offset + prevAnimation._delay + (timePosition[1] === '<' ? 0 : prevAnimation._duration), 7) : 0;
     }
   };
 
@@ -4320,28 +4647,228 @@
    * @return {Number}
    */
   const parseTimelinePosition = (timeline, timePosition) => {
-    let tlDuration = timeline.iterationDuration;
+    let tlDuration = timeline._iterationDuration;
     if (tlDuration === minValue) tlDuration = 0;
     if (isUnd(timePosition)) return tlDuration;
-    if (isNum(+timePosition)) return +timePosition;
+    if (isNum(+timePosition)) return toMs(+timePosition);
     const timePosStr = /** @type {String} */(timePosition);
-    const tlLabels = timeline ? timeline.labels : null;
-    const hasLabels = !isNil(tlLabels);
     const prevOffset = getPrevChildOffset(timeline, timePosStr);
-    const hasSibling = !isUnd(prevOffset);
     const matchedRelativeOperator = relativeValuesExecRgx.exec(timePosStr);
-    if (matchedRelativeOperator) {
-      const fullOperator = matchedRelativeOperator[0];
-      const split = timePosStr.split(fullOperator);
-      const labelOffset = hasLabels && split[0] ? tlLabels[split[0]] : tlDuration;
-      const parsedOffset = hasSibling ? prevOffset : hasLabels ? labelOffset : tlDuration;
-      const parsedNumericalOffset = +split[1];
-      return getRelativeValue(parsedOffset, parsedNumericalOffset, fullOperator[0]);
-    } else {
-      return hasSibling ? prevOffset :
-             hasLabels ? !isUnd(tlLabels[timePosStr]) ? tlLabels[timePosStr] :
-             tlDuration : tlDuration;
+    const split = matchedRelativeOperator ? timePosStr.split(matchedRelativeOperator[0]) : [timePosStr];
+    const label = split[0] ? timeline.labels[split[0]] : undefined;
+    const offset = !isUnd(prevOffset) ? prevOffset : isUnd(label) ? tlDuration : toMs(label);
+    if (!matchedRelativeOperator) return offset;
+    const operator = matchedRelativeOperator[0][0];
+    // Convert a time operand to ms, a multiplier has no unit.
+    return round$1(getRelativeValue(offset, operator === '*' ? +split[1] : toMs(+split[1]), operator), 7);
+  };
+
+  
+
+  /**
+   * @typedef {Object} Takeover
+   * @property {Number} time
+   * @property {Tween} tween The first keyframe that takes the property, its _prevSibling is the tween that it takes it from
+   */
+
+  /**
+   * Gives a property to the keyframes of an animation or takes it from them.
+   * @param {Tween} tween The first keyframe of the property
+   * @param {overrideTypes} isOverridden
+   */
+  const setPropertyOwner = (tween, isOverridden) => {
+    for (let keyframe = tween; keyframe && keyframe.target === tween.target && keyframe.property === tween.property; keyframe = keyframe._next) {
+      keyframe._isOverridden = isOverridden;
+      // Set NaN so the keyframe writes its value when it owns the property again.
+      keyframe._currentTime = NaN;
     }
+  };
+
+  /**
+   * Moves the properties of a timeline to the tweens that own them at a time.
+   * @param {Timeline} timeline
+   * @param {Number} time
+   */
+  const updateTimelineTakeovers = (timeline, time) => {
+    const takeovers = timeline._takeovers;
+    // Derive the owners from the time only, so a seek in any direction gives the same result.
+    let index = timeline._takeoverIndex;
+    while (index < takeovers.length && takeovers[index].time <= time) {
+      const tween = takeovers[index++].tween;
+      setPropertyOwner(tween._prevSibling, overrideTypes.TIMELINE);
+      setPropertyOwner(tween, overrideTypes.NONE);
+      timeline._changedOwners.push(tween);
+    }
+    while (index && takeovers[index - 1].time > time) {
+      const tween = takeovers[--index].tween;
+      setPropertyOwner(tween, overrideTypes.TIMELINE);
+      setPropertyOwner(tween._prevSibling, overrideTypes.NONE);
+      timeline._changedOwners.push(tween._prevSibling);
+    }
+    timeline._takeoverIndex = index;
+  };
+
+  /**
+   * Cuts in at the start of the new tween, so the tweens before it play during its delay.
+   * A child created reversed or with a playback ease does not reach a tween at its start time, so it cuts in at its position, or at the start of a tween with a negative delay.
+   * @param  {JSAnimation} animation
+   * @param  {Number} tweenStartTime
+   * @return {Number} The time of the timeline at which a tween of the animation takes its property
+   */
+  const getCutTime = (animation, tweenStartTime) => animation._offset + (animation._reverse || animation._ease ? Math.min(tweenStartTime, 0) : tweenStartTime) / animation._speed;
+
+  /**
+   * Composes the value of the property of a tween of a timeline child at a time of its timeline into _value of the tween, without a write, for a new child that reads it.
+   * @param  {Tween} tween
+   * @param  {Number} time
+   * @param  {Boolean} [isSampled] The tween holds its value at the time already
+   * @return {Tween} The keyframe that plays the property at the time
+   */
+  const sampleTween = (tween, time, isSampled) => {
+    const animation = tween.parent;
+    const duration = animation._duration;
+    const iterationDuration = animation._iterationDuration;
+    const period = iterationDuration + animation._loopDelay;
+    const localTime = (time - animation._offset) * animation._speed - animation._delay;
+    // Read a 0 ms child as complete past its start, its offset of minValue leaves a floating point error in the time.
+    const animationTime = duration <= minValue && localTime > 0 ? duration : clamp$1(localTime, 0, duration);
+    const isCompleted = animationTime === duration;
+    const iterationProgress = (animationTime + animation._reversed * animation._loopDelay) / period;
+    const iteration = Math.min(~~(iterationProgress + abs(iterationProgress) * 1e-15), animation.iterationCount - 1);
+    const elapsedTime = isCompleted ? duration : animationTime - iteration * period;
+    let iterationTime = animation._reversed ^ (animation._alternate && iteration % 2) ? iterationDuration - elapsedTime : elapsedTime;
+    if (animation._ease && iterationTime > 0 && iterationTime < iterationDuration) iterationTime = iterationDuration * animation._ease(iterationTime / iterationDuration) || 0;
+    // Take the value from the keyframe that plays at the iteration time.
+    let keyframe = getFirstKeyframe(tween);
+    while (keyframe._keyEnd <= iterationTime && keyframe._next && keyframe._next.target === keyframe.target && keyframe._next.property === keyframe.property) keyframe = keyframe._next;
+    if (!isSampled) tween._value = composeTweenValue(keyframe, keyframe._ease(clamp$1(iterationTime - keyframe._startTime, 0, keyframe._changeDuration) / keyframe._updateDuration));
+    return keyframe;
+  };
+
+  /**
+   * Removes the takeover of a tween that is replaced for good.
+   * @param {Tween} tween The first keyframe of a property
+   */
+  const removeTimelineTakeover = tween => {
+    const timeline = /** @type {Timeline} */(tween.parent.parent);
+    const takeovers = timeline._takeovers;
+    for (let i = takeovers.length; i--;) {
+      const takeover = takeovers[i];
+      if (takeover.tween === tween) {
+        takeovers.splice(i, 1);
+        if (i < timeline._takeoverIndex) timeline._takeoverIndex--;
+      } else if (takeover.tween._prevSibling === tween) {
+        // Link the tween that took the property from the replaced one to the one before it.
+        takeover.tween._prevSibling = tween._prevSibling;
+      }
+    }
+  };
+
+  /**
+   * Returns the tween that a new tween of a child takes its property from, and replaces the tweens of the timeline that take over later.
+   * @param  {Tween} sibling The last tween of the timeline that took the property
+   * @param  {Number} cutTime The time of the timeline at which the new tween takes the property
+   * @return {Tween}
+   */
+  const getPreviousTimelineSibling = (sibling, cutTime) => {
+    const tail = sibling;
+    while (sibling) {
+      const firstKeyframe = getFirstKeyframe(sibling);
+      const siblingAnimation = firstKeyframe.parent;
+      const siblingStartTime = siblingAnimation._offset + (siblingAnimation._delay + firstKeyframe._startTime) / siblingAnimation._speed;
+      // Keep a sibling that has time to change before the cut, a from value still shows at its start.
+      if (round$1(cutTime - siblingStartTime, 7) >= (firstKeyframe._fromFunc ? 0 : minValue)) break;
+      sibling = firstKeyframe._prevSibling;
+      overrideTween(firstKeyframe);
+    }
+    // Return the keyframe that plays at the cut, the new child sampled the tail at the cut for its value functions.
+    return sibling && sampleTween(sibling, cutTime, sibling === tail);
+  };
+
+  /**
+   * Records where a new tween of a child takes its property from the tween of an earlier child.
+   * @param {Tween} tween
+   * @param {Tween} prevSibling
+   * @param {Number} tweenStartTime
+   */
+  const addTimelineTakeover = (tween, prevSibling, tweenStartTime) => {
+    const animation = tween.parent;
+    const timeline = /** @type {Timeline} */(animation.parent);
+    const takeovers = timeline._takeovers;
+    // Take the property at the cut, or at the start of the tween with a from value.
+    // Round like the time of the children, so two tweens that start at the same time take the property in the order of their children.
+    const takeoverTime = round$1(tween._fromFunc ? animation._offset + tweenStartTime / animation._speed : getCutTime(animation, tweenStartTime), 7);
+    let index = takeovers.length;
+    while (index && takeovers[index - 1].time > takeoverTime) index--;
+    // Undo the takeovers before the insertion, the next render moves the properties to their owners.
+    updateTimelineTakeovers(timeline, -Infinity);
+    takeovers.splice(index, 0, { time: takeoverTime, tween });
+    tween._prevSibling = getFirstKeyframe(prevSibling);
+    tween._isOverridden = overrideTypes.TIMELINE;
+    // Clear _hasSimpleTweens so both animations take the general gate that tests _isOverridden.
+    animation._hasSimpleTweens = prevSibling.parent._hasSimpleTweens = false;
+  };
+
+  /**
+   * Renders a child that took a property in this frame and did not write it, its time stays past its end or before its start.
+   * @param  {Timeline} timeline
+   * @param  {Number} muteCallbacks
+   * @return {Number} The number of rendered children
+   */
+  const renderChangedOwners = (timeline, muteCallbacks) => {
+    const changedOwners = timeline._changedOwners;
+    let hasRendered = 0;
+    while (changedOwners.length) {
+      const owner = changedOwners.pop();
+      const ownerAnimation = owner.parent;
+      if (isNaN(owner._currentTime) && !owner._isOverridden) {
+        hasRendered += render(ownerAnimation, ownerAnimation._currentTime, muteCallbacks, 0, tickModes.FORCE);
+      }
+    }
+    return hasRendered;
+  };
+
+  /**
+   * Composes a replace tween again after a time or a member of its timeline changes.
+   * @param {Tween} tween
+   */
+  const recomposeTimelineTween = tween => {
+    if (tween._composition === compositionTypes.replace && !tween._isOverridden) {
+      const animation = tween.parent;
+      const tweenStartTime = animation._delay + tween._startTime;
+      // Take the property from the earlier children only at the first keyframe that plays, like the constructor.
+      const prevSibling = getFirstKeyframe(tween) === tween ? getPreviousSibling(tween.target, tween.property, animation, tweenStartTime) : null;
+      composeTween(tween, tweenStartTime);
+      // Read the start value again, a child that stretches alone moves the cut and can change the owner.
+      if (prevSibling && tween._prevSibling && !tween._fromFunc) setFromValue(tween, sampleTween(prevSibling, getCutTime(animation, tweenStartTime))._value);
+    }
+  };
+
+  /**
+   * Releases the property of a replace tween and gives it back its full duration before its timeline composes it again.
+   * @param {Tween} tween
+   */
+  const releaseTimelineTween = tween => {
+    if (tween._composition === compositionTypes.replace) {
+      const lookups = getReplaceLookups(tween.target);
+      const sibling = lookups[tween.property];
+      if (sibling && sibling.parent.parent === tween.parent.parent) lookups[tween.property] = null;
+      // Keep a tween that a newer animation outside its live timeline replaced, only a revived timeline takes its property back.
+      tween._isOverridden = sibling && sibling.parent.parent !== tween.parent.parent && !tween.parent.parent._cancelled ? overrideTypes.PERMANENT : overrideTypes.NONE;
+      tween._changeDuration = tween._updateDuration;
+      tween._prevSibling = null;
+      tween._currentTime = NaN;
+    }
+  };
+
+  /**
+   * Builds the takeovers of a timeline again from its children, after a child stretches, leaves or comes back.
+   * @param {Timeline} timeline
+   */
+  const rebuildTimelineTakeovers = timeline => {
+    timeline._takeovers.length = timeline._takeoverIndex = 0;
+    forEachChildren(timeline, (/** @type {JSAnimation} */child) => forEachChildren(child, releaseTimelineTween));
+    forEachChildren(timeline, (/** @type {JSAnimation} */child) => forEachChildren(child, recomposeTimelineTween));
   };
 
   
@@ -4349,19 +4876,35 @@
   
 
   /**
-   * @param {Timeline} tl
-   * @return {Number}
+   * Renders the from value of a tween that owns its property first, so it shows before the timeline reaches it.
+   * @param {Timer} child
    */
-  function getTimelineTotalDuration(tl) {
-    return clampInfinity(((tl.iterationDuration + tl._loopDelay) * tl.iterationCount) - tl._loopDelay) || minValue;
-  }
+  const renderFromValue = child => {
+    for (let tween = /** @type {JSAnimation} */(child)._head; tween; tween = tween._next) {
+      if (tween._fromFunc && !tween._isOverridden && tween._keyStart === -Infinity) {
+        render(child, 0, 1, 0, tickModes.FORCE);
+        break;
+      }
+    }
+  };
+
+  /**
+   * Seeks a timer from the tween of its currentTime with the mute of the render, a write of the property always calls its callbacks.
+   * @param {Timer} timer
+   * @param {Number} time
+   * @param {Tween} _
+   * @param {Number} muteCallbacks
+   */
+  const seekTimerTarget = (timer, time, _, muteCallbacks) => {
+    timer.seek(time, muteCallbacks);
+  };
 
   /**
    * @overload
    * @param  {TimerParams} childParams
    * @param  {Timeline} tl
    * @param  {Number} timePosition
-   * @return {Timeline}
+   * @return {Timer|JSAnimation}
    *
    * @overload
    * @param  {AnimationParams} childParams
@@ -4370,7 +4913,7 @@
    * @param  {TargetsParam} targets
    * @param  {Number} [index]
    * @param  {TargetsArray} [allTargets]
-   * @return {Timeline}
+   * @return {Timer|JSAnimation}
    *
    * @param  {TimerParams|AnimationParams} childParams
    * @param  {Timeline} tl
@@ -4380,24 +4923,140 @@
    * @param  {TargetsArray} [allTargets]
    */
   function addTlChild(childParams, tl, timePosition, targets, index, allTargets) {
-    const isSetter = isNum(childParams.duration) && /** @type {Number} */(childParams.duration) <= minValue;
+    const isSetter = isNum(childParams.duration) && toMs(/** @type {Number} */(childParams.duration)) <= minValue;
     // Offset the tl position with -minValue for 0 duration animations or .set() calls in order to align their end value with the defined position
-    const adjustedPosition = isSetter ? timePosition - minValue : timePosition;
-    if (tl.composition) tick(tl, adjustedPosition, 1, 1, tickModes.AUTO);
+    // Place a call or a set before the start on the start, the playhead never goes before it.
+    const adjustedPosition = isSetter ? Math.max(timePosition, 0) - minValue : timePosition;
     const tlChild = targets ?
       new JSAnimation(targets,/** @type {AnimationParams} */(childParams), tl, adjustedPosition, false, index, allTargets) :
       new Timer(/** @type {TimerParams} */(childParams), tl, adjustedPosition);
+    // Set the setter before the first render, a child that targets a timer, like a synced child, then seeks it with the mute of each render.
+    // Test the parameters first, so a child without currentTime or keyframes in them walks no tween.
+    if ('currentTime' in childParams || 'keyframes' in childParams) forEachChildren(tlChild, (/** @type {Tween} */tween) => { if (tween.property === 'currentTime' && tween.target instanceof Timer) tween._setter = seekTimerTarget; });
+    // Keep the zero length of a call or a set, the Timer constructor stores it and an animation replaces it with minValue.
+    if (tlChild._iterationDuration <= minValue) tlChild._iterationDuration = 0;
     if (tl.composition) tlChild.init(true);
+    // Hold the clock at the start at most, init leaves a child with a negative delay past its start without a render.
+    tlChild._currentTime = min(tlChild._currentTime, 0);
+    renderFromValue(tlChild);
+    // Reset the child after the render of its from value, a later add does not reset the timeline.
+    resetTimerProperties(tlChild, false, !!tl._reversed);
     // TODO: Might be better to insert at a position relative to startTime?
     addChild(tl, tlChild);
-    forEachChildren(tl, (/** @type {Renderable} */child) => {
-      const childTLOffset = child._offset + child._delay;
-      const childDur = childTLOffset + child.duration;
-      if (childDur > tl.iterationDuration) tl.iterationDuration = childDur;
-    });
-    tl.duration = getTimelineTotalDuration(tl);
-    return tl;
+    updateTimelineDuration(tl, Math.max(tl._iterationDuration, tlChild._offset + tlChild._delay + tlChild._duration));
+    return tlChild;
   }
+
+  /**
+   * The first add starts the timeline, and an add after the timeline began plays it again from the start.
+   * An init on every add rendered all the children each time, 50 times slower to add 1,000 children.
+   * A stagger position adds one child per target, so the first add can leave more than one child.
+   * @param {Timeline} tl
+   * @param {Timer|null} [firstAdded]
+   */
+  function initAfterAdd(tl, firstAdded) {
+    if (tl.composition && (tl.began || tl._head === firstAdded)) tl.init(true);
+  }
+
+  /**
+   * Adds an animation without the editor registration hook.
+   * @param {Timeline} tl
+   * @param {TargetsParam} targets
+   * @param {AnimationParams} childParams
+   * @param {TimelinePosition|StaggerFunction<Number|String>|TweakRegister} position
+   * @param {Timer[]} [added]
+   * @return {Timer|null} The first added child
+   */
+  function addTlAnimation(tl, targets, childParams, position, added) {
+    // Expand a function position to one child per target, a tagged stagger resolves itself.
+    const staggeredPosition = isFnc(position) ? position : null;
+    if (staggeredPosition) {
+      const parsedTargetsArray = parseTargets(targets);
+      // Store initial duration before adding new children that will change the duration
+      const tlDuration = tl._duration;
+      // Store initial _iterationDuration before adding new children that will change the duration
+      const tlIterationDuration = tl._iterationDuration;
+      // Store the original id in order to add specific indexes to the new animations ids
+      const id = childParams.id;
+      let i = 0;
+      // Stays null without targets, the empty timeline then starts as before.
+      let firstAdded = null;
+      parsedTargetsArray.forEach((/** @type {Target} */target) => {
+        // Create a new parameter object for each staggered children
+        const staggeredChildParams = { ...childParams };
+        // Reset the duration of the timeline iteration before each stagger to prevent wrong start value calculation
+        tl._duration = tlDuration;
+        tl._iterationDuration = tlIterationDuration;
+        if (!isUnd(id)) staggeredChildParams.id = id + '-' + i;
+        const staggeredTimePosition = parseTimelinePosition(tl, staggeredPosition(target, i, parsedTargetsArray, null, tl));
+        const child = addTlChild(
+          staggeredChildParams,
+          tl,
+          staggeredTimePosition,
+          target,
+          i,
+          parsedTargetsArray,
+        );
+        if (added) added.push(child);
+        if (!i) firstAdded = child;
+        i++;
+      });
+      // Scan the duration once at the end, position callbacks ran on the original duration and can stretch or add children.
+      updateTimelineDuration(tl);
+      return firstAdded;
+    } else {
+      // A tweak register position resolves to its default value
+      const resolvedPosition = position && /** @type {TweakRegister} */(position).type ? /** @type {TweakRegister} */(position).defaultValue : position;
+      const child = addTlChild(
+        childParams,
+        tl,
+        parseTimelinePosition(tl, resolvedPosition),
+        targets,
+      );
+      if (added) added.push(child);
+      return child;
+    }
+  }
+
+  /**
+   * Adds one synced child.
+   * @param {Timeline} tl
+   * @param {Tickable|WAAPIAnimation|globalThis.Animation} child
+   * @param {TimelinePosition|StaggerFunction<Number|String>} position
+   * @param {Boolean} muted
+   * @param {String|Number} [id]
+   * @param {Timer[]} [added]
+   */
+  function syncChild(tl, child, position, muted, id, added) {
+    if (isUnd(child) || child && isUnd(child.pause)) return;
+    muted = tl.muted || setValue(muted, tl.defaults.muted);
+    if (!muted) child.pause();
+    const effect = /** @type {globalThis.Animation} */(child).effect;
+    // A native Animation reads its currentTime in ms, an Anime.js child in the time unit like its duration.
+    const time = effect ? +effect.getTiming().duration : /** @type {Tickable} */(child).duration;
+    // Forces WAAPI Animation to persist; otherwise, they will stop syncing on finish.
+    if (!muted && !isUnd(/** @type {WAAPIAnimation} */(child).persist)) /** @type {WAAPIAnimation} */(child).persist = true;
+    tl._hasChildren = true;
+    initAfterAdd(tl, addTlAnimation(tl, child, { id, muted, currentTime: [0, time], duration: effect ? fromMs(time) : time, delay: 0, ease: 'linear', playbackEase: 'linear' }, position, added));
+  }
+
+  /**
+   * Adds a timer without the editor registration hook.
+   * @param {Timeline} tl
+   * @param {TimerParams} parameters
+   * @param {TimelinePosition} position
+   */
+  function addTlTimer(tl, parameters, position) {
+    tl._hasChildren = true;
+    const child = addTlChild(parameters, tl, parseTimelinePosition(tl, position));
+    initAfterAdd(tl, child);
+    return child;
+  }
+
+  /**
+   * @param {Timer} child
+   */
+  const clearBegan = child => { child.began = false; };
 
   let TLId = 0;
 
@@ -4408,25 +5067,37 @@
      */
     constructor(parameters = {}) {
       super(/** @type {TimerParams&TimelineParams} */(parameters), null, 0);
+      /** @type {Tickable} */
+      this._head;
+      /** @type {Tickable} */
+      this._tail;
       ++TLId;
       /** @type {String|Number} */
       this.id = !isUnd(parameters.id) ? parameters.id : TLId;
       /** @type {Number} */
-      this.duration = 0; // TL duration starts at 0 and grows when adding children
+      this._duration = 0; // TL duration starts at 0 and grows when adding children
       /** @type {Record<String, Number>} */
-      this.labels = {};
+      this.labels = Object.create(null);
       const defaultsParams = parameters.defaults;
       const globalDefaults = globals.defaults;
       /** @type {DefaultsParams} */
       this.defaults = defaultsParams ? mergeObjects(defaultsParams, globalDefaults) : globalDefaults;
       /** @type {Boolean} */
       this.composition = setValue(parameters.composition, true);
+      // Swap onRender for noop once so render never tests a mute flag.
       /** @type {Callback<this>} */
-      this.onRender = parameters.onRender || globalDefaults.onRender;
+      this.onRender = this.muted ? noop : parameters.onRender || globalDefaults.onRender;
       const tlPlaybackEase = setValue(parameters.playbackEase, globalDefaults.playbackEase);
       this._ease = tlPlaybackEase ? parseEase(tlPlaybackEase) : null;
+      /** @type {Array<Takeover>} */
+      this._takeovers = [];
       /** @type {Number} */
-      this.iterationDuration = 0;
+      this._takeoverIndex = 0;
+      // Keep the tweens that took a property in the current frame on the timeline, a synced timeline renders during the render of its parent.
+      /** @type {Array<Tween>} */
+      this._changedOwners = [];
+      /** @type {Number} */
+      this._iterationDuration = 0;
     }
 
     /**
@@ -4453,102 +5124,64 @@
         if (isAnim) {
           const childParams = /** @type {AnimationParams} */(a2);
           const editorHook = globals.editor && globals.editor.addTimelineChild;
-          const isStaggerType = a3 && /** @type {TweakRegister} */(a3).type === 'Stagger' && globals.editor;
-          // Check for function or Stagger type children positions
-          const staggeredPosition = isFnc(a3) ? a3 : null;
-          if (staggeredPosition || isStaggerType) {
-            const parsedTargetsArray = parseTargets(/** @type {TargetsParam} */(a1));
-            // Store initial duration before adding new children that will change the duration
-            const tlDuration = this.duration;
-            // Store initial _iterationDuration before adding new children that will change the duration
-            const tlIterationDuration = this.iterationDuration;
-            // Store the original id in order to add specific indexes to the new animations ids
-            const id = childParams.id;
-            let i = 0;
-            /** @type {Number} */
-            const parsedLength = (parsedTargetsArray.length);
-            // Call editor hook once for the entire stagger group instead of per target
-            const resolvedParams = editorHook ? editorHook(/** @type {TargetsParam} */(a1), childParams, this.id, a3, parsedLength) : null;
-            // Resolve stagger AFTER editor hook so tweaked position value (a3.defaultValue) is used
-            const staggerFn = staggeredPosition || globals.editor.resolveStagger(/** @type {TweakRegister} */(a3).defaultValue);
-            parsedTargetsArray.forEach((/** @type {Target} */target) => {
-              // Create a new parameter object for each staggered children
-              const staggeredChildParams = { ...(resolvedParams || childParams) };
-              // Reset the duration of the timeline iteration before each stagger to prevent wrong start value calculation
-              this.duration = tlDuration;
-              this.iterationDuration = tlIterationDuration;
-              if (!isUnd(id)) staggeredChildParams.id = id + '-' + i;
-              const staggeredTimePosition = parseTimelinePosition(this, staggerFn(target, i, parsedTargetsArray, null, this));
-              addTlChild(
-                staggeredChildParams,
-                this,
-                staggeredTimePosition,
-                target,
-                i,
-                parsedTargetsArray,
-              );
-              i++;
-            });
-          } else {
-            // Call editor hook before resolving position so tweaked values are applied
-            const resolvedChildParams = editorHook ? editorHook(/** @type {TargetsParam} */(a1), childParams, this.id, a3) : childParams;
-            const resolvedPosition = a3 && /** @type {*} */(a3).type ? /** @type {*} */(a3).defaultValue : a3;
-            addTlChild(
-              resolvedChildParams,
-              this,
-              parseTimelinePosition(this, resolvedPosition),
-              /** @type {TargetsParam} */(a1),
-            );
-          }
+          // Let the editor add the child from its records when it answers true, its builder calls addTlAnimation itself.
+          if (editorHook && editorHook(this, /** @type {TargetsParam} */(a1), childParams, a3, (targets, params, position) => {
+            const added = [];
+            initAfterAdd(this, addTlAnimation(this, targets, params, position, added));
+            return added;
+          })) return this;
+          initAfterAdd(this, addTlAnimation(this, /** @type {TargetsParam} */(a1), childParams, a3));
         } else {
           // It's a Timer
-          addTlChild(
-            /** @type TimerParams */(a1),
-            this,
-            parseTimelinePosition(this,a2),
-          );
+          const editorHook = globals.editor && globals.editor.addTimelineTimer;
+          const timerPosition = /** @type {TimelinePosition} */(a2);
+          if (editorHook) editorHook(a1, timerPosition, this, (params, position = timerPosition) => [addTlTimer(this, params, position)]);
+          else addTlTimer(this, /** @type {TimerParams} */(a1), timerPosition);
         }
-        if (this.composition) this.init(true);
         return this;
       }
     }
 
     /**
-     * @overload
-     * @param {Tickable} [synced]
-     * @param {TimelinePosition} [position]
+     * Schedules a timer or animation on this timeline. Pass a target, an array of targets,
+     * or an object with `target`, optional `id`, and optional `muted` properties.
+     * @param {TimelineSyncTarget|Array<TimelineSyncTarget>|TimelineSyncParams} [synced]
+     * @param {TimelinePosition|StaggerFunction<Number|String>} [position]
      * @return {this}
-     *
-     * @overload
-     * @param {globalThis.Animation} [synced]
-     * @param {TimelinePosition} [position]
-     * @return {this}
-     *
-     * @overload
-     * @param {WAAPIAnimation} [synced]
-     * @param {TimelinePosition} [position]
-     * @return {this}
-     *
-     * @param {Tickable|WAAPIAnimation|globalThis.Animation} [synced]
-     * @param {TimelinePosition} [position]
      */
     sync(synced, position) {
-      if (isUnd(synced) || synced && isUnd(synced.pause)) return this;
-      synced.pause();
-      const duration = +(/** @type {globalThis.Animation} */(synced).effect ? /** @type {globalThis.Animation} */(synced).effect.getTiming().duration : /** @type {Tickable} */(synced).duration);
-      // Forces WAAPI Animation to persist; otherwise, they will stop syncing on finish.
-      if (!isUnd(synced) && !isUnd(/** @type {WAAPIAnimation} */(synced).persist)) {
-        /** @type {WAAPIAnimation} */(synced).persist = true;
-      }
+      const parameters = /** @type {TimelineSyncParams} */(
+        isObj(synced) && Object.hasOwn(synced, 'target') && !isFnc(/** @type {TimelineSyncTarget} */(synced).pause)
+          ? synced : { target: synced }
+      );
+      const target = parameters.target;
+      const multiple = isArr(target);
+      if (isUnd(target) || !multiple && target && isUnd(target.pause)) return this;
+      /**
+       * @param {TimelinePosition|StaggerFunction<Number|String>} resolved
+       * @param {TimelineSyncParams} [options]
+       */
+      const build = (resolved, options = parameters) => {
+        /** @type {Timer[]} */
+        const added = [];
+        if (multiple) {
+          const children = /** @type {Array<Tickable|WAAPIAnimation|globalThis.Animation>} */(target);
+          // Resolve a function position per synced child against this timeline.
+          for (let i = 0, l = children.length; i < l; i++) {
+            const child = /** @type {Tickable} */(children[i]);
+            const childPosition = /** @type {TimelinePosition} */(isFnc(resolved) ? resolved(child, i, children, null, this) : resolved);
+            syncChild(this, child, childPosition, options.muted, undefined, added);
+          }
+        } else {
+          syncChild(this, /** @type {Tickable|WAAPIAnimation|globalThis.Animation} */(target), resolved, options.muted, options.id, added);
+        }
+        return added;
+      };
       const editor = globals.editor;
-      const childHook = editor && editor.addTimelineChild;
-      if (editor && editor.addTimelineSync) {
-        position = editor.addTimelineSync(synced, position, this.id);
-        editor.addTimelineChild = null; // Suppress the per-child hook for the internal .add, sync already registered.
-      }
-      const result = this.add(synced, { currentTime: [0, duration], duration, delay: 0, ease: 'linear', playbackEase: 'linear' }, position);
-      if (editor) editor.addTimelineChild = childHook;
-      return result;
+      const syncHook = editor && editor.addTimelineSync;
+      if (syncHook) syncHook(target, parameters, position, this, build);
+      else build(position);
+      return this;
     }
 
     /**
@@ -4559,32 +5192,46 @@
      */
     set(targets, parameters, position) {
       if (isUnd(parameters)) return this;
-      parameters.duration = minValue;
+      parameters.duration = 0;
       parameters.composition = compositionTypes.replace;
       return this.add(targets, parameters, position);
     }
 
     /**
-     * @param {Callback<Timer>} callback
+     * Schedules a callback at a timeline position. Pass a callback directly or an object
+     * with `callback`, optional `id`, and optional `muted` properties.
+     * @param {Callback<this, void>|TimelineCallParams<this>} callback
      * @param {TimelinePosition} [position]
      * @return {this}
      */
     call(callback, position) {
-      if (isUnd(callback) || callback && !isFnc(callback)) return this;
-      if (globals.editor && globals.editor.addTimelineCall) position = globals.editor.addTimelineCall(callback, position, this.id);
-      return this.add({ duration: 0, delay: 0, onComplete: () => callback(this) }, position);
+      const parameters = /** @type {TimelineCallParams<this>} */(isObj(callback) ? callback : {});
+      const onComplete = isFnc(callback) ? callback : parameters.callback;
+      if (!isFnc(onComplete)) return this;
+      /**
+       * @param {TimelinePosition} resolved
+       * @param {TimelineMarkerParams} [options]
+       */
+      const build = (resolved, options = parameters) => [addTlTimer(this, {
+        id: options.id, muted: options.muted, duration: 0, delay: 0, onComplete: () => onComplete(this),
+      }, resolved)];
+      const editor = globals.editor;
+      if (editor && editor.addTimelineCall) editor.addTimelineCall(onComplete, parameters, position, this, build);
+      else build(position);
+      return this;
     }
 
     /**
+     * Names a timeline position for use in later additions. Reusing a name updates its position.
      * @param {String} labelName
      * @param {TimelinePosition} [position]
      * @return {this}
-     *
      */
     label(labelName, position) {
       if (isUnd(labelName) || labelName && !isStr(labelName)) return this;
-      if (globals.editor && globals.editor.addTimelineLabel) position = globals.editor.addTimelineLabel(labelName, position, this.id);
-      this.labels[labelName] = parseTimelinePosition(this, position);
+      const editor = globals.editor;
+      if (editor && editor.addTimelineLabel) position = editor.addTimelineLabel(labelName, position, this);
+      this.labels[labelName] = fromMs(parseTimelinePosition(this, position));
       return this;
     }
 
@@ -4603,13 +5250,197 @@
      * @return {this}
      */
     stretch(newDuration) {
-      const currentDuration = this.duration;
-      if (currentDuration === normalizeTime(newDuration)) return this;
-      const timeScale = newDuration / currentDuration;
+      const timeScale = newDuration > 0 && stretchTimer(this, normalizeTime(toMs(newDuration)));
+      if (!timeScale) return this;
       const labels = this.labels;
-      forEachChildren(this, (/** @type {JSAnimation} */child) => child.stretch(child.duration * timeScale));
-      for (let labelName in labels) labels[labelName] *= timeScale;
-      return super.stretch(newDuration);
+      // Stretch the children in ms, a duration in the time unit would round trip through toMs.
+      forEachChildren(this, (/** @type {JSAnimation} */child) => {
+        // Scale the position of a child of a stretched timeline, a timer that stretches alone keeps its start.
+        // Place the child from its scaled end, so its rounded duration ends it on the scaled end of the timeline.
+        const end = roundTime((child._offset + child._delay + child._duration) * timeScale);
+        // Keep a call or a set at the zero length it was created with.
+        stretchAnimation(child, child._iterationDuration ? child._duration * timeScale : minValue);
+        child._offset = end - child._delay - child._duration;
+      });
+      for (let labelName in labels) labels[labelName] = fromMs(roundTime(labels[labelName] * globals.timeScale * timeScale));
+      for (let i = 0, takeovers = this._takeovers, l = takeovers.length; i < l; i++) takeovers[i].time = roundTime(takeovers[i].time * timeScale);
+      return this;
+    }
+
+    // The core reaches the timeline code through these methods so an import of animate alone leaves it out.
+
+    /**
+     * @internal
+     * @param {Number} time
+     * @param {Number} muteCallbacks
+     * @param {Number} internalRender
+     * @param {tickModes} tickMode
+     * @param {Number} previousIteration The iteration of the timeline before its own render
+     */
+    renderChildren(time, muteCallbacks, internalRender, tickMode, previousIteration) {
+      const tlIsRunningBackwards = this.backwards;
+      const tlChildrenTime = internalRender ? time : this._iterationTime;
+
+      let tlChildrenHasRendered = 0;
+
+      // If the timeline has looped forward, we need to manually triggers children skipped callbacks
+      if (!internalRender && this._currentIteration !== previousIteration) {
+        const tlIterationDuration = this._iterationDuration;
+        const isTurn = !!(this._alternate && (this._currentIteration - previousIteration) & 1);
+        // Render with the direction of the iteration that the timeline left, a turn changed it.
+        const wasRunningBackwards = this.backwards = isTurn !== tlIsRunningBackwards;
+        forEachChildren(this, (/** @type {JSAnimation} */child) => {
+          const isSetter = child._duration <= minValue;
+          const childEndTime = child._offset + child._delay + child._duration;
+          // Render past the edge a child that the playhead did not pass, so a long frame runs its callbacks and writes its end values.
+          // Render only a call or a set on the way back, an animation runs no callback backwards.
+          if (child.completed === wasRunningBackwards && (isSetter || !wasRunningBackwards)) {
+            render(child, wasRunningBackwards ? -maxValue : maxValue, muteCallbacks, 0, tickModes.FORCE);
+          }
+          const isOnTurnEdge = isTurn && isSetter && (wasRunningBackwards ? childEndTime <= 0 : childEndTime >= tlIterationDuration);
+          // Start the child past its end when the next iteration enters backwards, so its callbacks run again.
+          // A call on the edge of a turn already ran, so it starts on the side it does not run from.
+          child.began = child.completed = isOnTurnEdge ? !tlIsRunningBackwards : tlIsRunningBackwards;
+        }, wasRunningBackwards);
+        this.backwards = tlIsRunningBackwards;
+        if (!muteCallbacks) this.onLoop(this);
+      }
+
+      // Give each property to the tween that owns it at this time before the children render.
+      if (!internalRender && this._takeovers.length) updateTimelineTakeovers(this, tlChildrenTime);
+      const tlTakeoverIndex = this._takeoverIndex;
+
+      // Save next before the render, a render can remove the current child.
+      let child = /** @type {JSAnimation} */(tlIsRunningBackwards ? this._tail : this._head);
+      while (child) {
+        const next = /** @type {JSAnimation} */(tlIsRunningBackwards ? child._prev : child._next);
+        const childLocalTime = (tlChildrenTime - child._offset) * child._speed - child._delay;
+        // Read a time within timeTolerance of the end of a started child, or of its start, as that bound, its floating point error must not decide a start or an end.
+        const childTime = childLocalTime > 0 && abs(childLocalTime - child._duration) < timeTolerance ? child._duration : abs(childLocalTime) < timeTolerance ? 0 : childLocalTime;
+        // Keep a forced render forced, so the frameRate of a child does not skip a reset.
+        // Limit a child during an engine frame only, at the time of that frame, so a seek from outside a frame always renders it.
+        const childTickMode = child._fps < this._fps && tickMode !== tickModes.FORCE && engine._ticking ? child.requestTick(engine._currentTime, engine._deltaTime) : tickMode;
+        // Update the owners again after a callback of a child that seeks the timeline or another child.
+        if (this._takeoverIndex !== tlTakeoverIndex) updateTimelineTakeovers(this, tlChildrenTime);
+        tlChildrenHasRendered += render(child, childTime, muteCallbacks, internalRender, childTickMode);
+        child = next;
+      }
+
+      tlChildrenHasRendered += renderChangedOwners(this, muteCallbacks);
+
+
+      // Renders on timeline are triggered by its children so it needs to be set after rendering the children
+      if (!muteCallbacks && tlChildrenHasRendered) this.onRender(this);
+      // Clear began after the children, render keeps it for them on a move back to the start.
+      if (time <= 0) {
+        this.began = false;
+        // Begin a child that plays at the start again on the next move forward, like a child at 0.
+        forEachChildren(this, clearBegan);
+      }
+      // Triggers the timeline onComplete() once the current time has reached the end
+      if (this._currentTime >= this._duration) {
+        // Make sure the paused flag is false in case it has been skipped in the render function
+        this.paused = true;
+        if (!this.completed) {
+          this.completed = true;
+          if (!muteCallbacks) {
+            this.onComplete(this);
+            this._resolve(this);
+          }
+        }
+      }
+    }
+
+    /**
+     * @internal
+     * @param {Number} time
+     */
+    updateTakeovers(time) {
+      updateTimelineTakeovers(this, time);
+    }
+
+    /**
+     * @internal
+     * @param  {Tween} sibling
+     * @param  {JSAnimation} animation
+     * @param  {Number} tweenStartTime
+     * @return {Tween}
+     */
+    getSiblingAtCut(sibling, animation, tweenStartTime) {
+      return getPreviousTimelineSibling(sibling, getCutTime(animation, tweenStartTime));
+    }
+
+    /**
+     * @internal
+     * @param  {Tween} sibling
+     * @param  {JSAnimation} animation
+     * @param  {Number} tweenStartTime
+     * @param  {Number} [sampledTime] The time of the last sample of the sibling
+     * @return {Number} The time of the timeline at which the sibling is sampled
+     */
+    sampleAtCut(sibling, animation, tweenStartTime, sampledTime) {
+      const cutTime = getCutTime(animation, tweenStartTime);
+      if (cutTime !== sampledTime) sampleTween(sibling, cutTime);
+      return cutTime;
+    }
+
+    /**
+     * @internal
+     * @param {Tween} tween
+     * @param {Tween} prevSibling
+     * @param {Number} tweenStartTime
+     */
+    addTakeover(tween, prevSibling, tweenStartTime) {
+      addTimelineTakeover(tween, prevSibling, tweenStartTime);
+    }
+
+    /**
+     * @internal
+     * @param {Tween} tween
+     */
+    removeTakeover(tween) {
+      removeTimelineTakeover(tween);
+    }
+
+    /**
+     * Composes the children again after a revival, a removal or a stretch, each one can change the owner of a property.
+     * @internal
+     */
+    rebuildTakeovers() {
+      // Hold each child at its end at most, so its next render passes the timer gate and writes the tweens that it owns again.
+      forEachChildren(this, (/** @type {Timer} */child) => { child._currentTime = min(child._currentTime, child._duration); });
+      rebuildTimelineTakeovers(this);
+      // Show the from value of a child before its start again, a revert can restore the value of its target.
+      forEachChildren(this, (/** @type {Timer} */child) => { if (child._currentTime < 0) renderFromValue(child); });
+    }
+
+    /**
+     * Composes the children again after a refresh, no property changes its owner, so a child that rests renders no new value.
+     * @internal
+     */
+    refreshTakeovers() {
+      // Compose again so a tween takes its start value from the tween before it instead of the target.
+      if (this._takeovers.length) rebuildTimelineTakeovers(this);
+    }
+
+    /**
+     * @internal
+     * @param {Number} duration
+     */
+    updateDuration(duration) {
+      updateTimelineDuration(this, duration);
+    }
+
+    /**
+     * Updates the duration and the takeovers after a child stretches alone or loses tweens.
+     * @internal
+     * @param {Number} [duration]
+     */
+    updateDurationAndTakeovers(duration) {
+      updateTimelineDuration(this, duration);
+      // Rebuild the takeovers when the removal can change which child owns a shared property.
+      // A rebuild on every removal made remove 2.3 times slower on 1,000 children.
+      if (this._takeovers.length) this.rebuildTakeovers();
     }
 
     /**
@@ -4617,30 +5448,31 @@
      */
     refresh() {
       forEachChildren(this, (/** @type {JSAnimation|Timer} */child) => {
-        if (/** @type {JSAnimation} */(child).refresh) /** @type {JSAnimation} */(child).refresh();
+        if (/** @type {JSAnimation} */(child).refresh) refreshTweens(/** @type {JSAnimation} */(child));
       });
+      this.refreshTakeovers();
       return this;
     }
 
     /**
+     * @param  {Boolean} [softReset]
      * @return {this}
      */
-    revert() {
-      super.revert();
-      forEachChildren(this, (/** @type {JSAnimation|Timer} */child) => child.revert, true);
-      return revertValues(this);
+    reset(softReset = false) {
+      super.reset(softReset);
+      // Start the children past their end when the timeline starts reversed, its playhead starts at its end.
+      forEachChildren(this, (/** @type {Timer} */child) => resetTimerProperties(child, softReset, !!this._reversed));
+      return this;
     }
 
     /**
-     * @typedef {this & {then: null}} ResolvedTimeline
+     * @param {Boolean} [render] Pass false to restore the values without rendering the timeline at 0
+     * @return {this}
      */
-
-    /**
-     * @param  {Callback<ResolvedTimeline>} [callback]
-     * @return Promise<this>
-     */
-    then(callback) {
-      return super.then(callback);
+    revert(render = true) {
+      super.revert(render);
+      // Traverse the children once with revertValues, it restores every child value.
+      return revertValues(this);
     }
   }
 
@@ -4845,7 +5677,7 @@
    *
    * @param  {Number} start - Starting value
    * @param  {Number} end - Target value
-   * @param  {Number} deltaTime - Delta time in ms
+   * @param  {Number} deltaTime - Delta time in the time unit
    * @param  {Number} factor - Interpolation factor in the range [0, 1]
    * @return {Number} The interpolated value
    */
@@ -4878,7 +5710,9 @@
    * (c) 2016 Webkit - Apple Inc
    */
 
-  const maxSpringParamValue = K * 10;
+  // K * K puts the ceiling where the w0 clamp saturates, so a stretch can compress any
+  // spring down to its rest window instead of stalling on an artificial parameter bound.
+  const maxSpringParamValue = K * K;
 
   class Spring {
     /**
@@ -4893,7 +5727,7 @@
       this.maxRestSteps = this.restDuration / this.timeStep / K; // How many steps allowed after reaching restThreshold before stopping the duration calculation
       this.maxIterations = this.maxDuration / this.timeStep / K; // Calculate the maximum iterations allowed based on maxDuration
       this.bn = clamp$1(setValue(parameters.bounce, .5), -1, 1); // The bounce percentage between -1 and 1.
-      this.pd = clamp$1(setValue(parameters.duration, 628), 10 * globals.timeScale, maxSpringParamValue * globals.timeScale); // The perceived duration
+      this.pd = clamp$1(isUnd(parameters.duration) ? 628 : toMs(parameters.duration), 10, maxSpringParamValue); // The perceived duration
       this.m = clamp$1(setValue(parameters.mass, 1), 1, maxSpringParamValue);
       this.s = clamp$1(setValue(parameters.stiffness, 100), minValue, maxSpringParamValue);
       this.d = clamp$1(setValue(parameters.damping, 10), minValue, maxSpringParamValue);
@@ -4904,16 +5738,16 @@
       this.b = 0;
       this.completed = false;
       this.solverDuration = 0;
-      this.settlingDuration = 0;
+      this._settlingDuration = 0;
       /** @type {JSAnimation} */
       this.parent = null;
-      /** @type {Callback<JSAnimation>} */
+      /** @type {Callback<JSAnimation, this>} */
       this.onComplete = parameters.onComplete || noop;
       if (hasBounceOrDuration) this.calculateSDFromBD();
       this.compute();
       /** @type {EasingFunction} */
       this.ease = t => {
-        const currentTime = t * this.settlingDuration;
+        const currentTime = t * this._settlingDuration;
         const completed = this.completed;
         const perceivedTime = this.pd;
         if (currentTime >= perceivedTime && !completed) {
@@ -4949,7 +5783,7 @@
     calculateSDFromBD() {
       // Apple's SwiftUI perceived spring duration implementation https://developer.apple.com/videos/play/wwdc2023/10158/?time=1010
       // Equations taken from Kevin Grajeda's article https://www.kvin.me/posts/effortless-ui-spring-animations
-      const pds = globals.timeScale === 1 ? this.pd / K : this.pd;
+      const pds = this.pd / K;
       // Mass and velocity should be set to their default values
       this.m = 1;
       this.v = 0;
@@ -4973,7 +5807,7 @@
       // Calculate perceived duration and bounce from stiffness and damping
       // Note: We assumes m = 1 and v = 0 for these calculations
       const pds = (2 * PI) / sqrt(this.s);
-      this.pd = pds * (globals.timeScale === 1 ? K : 1);
+      this.pd = pds * K;
       const zeta = this.d / (2 * sqrt(this.s));
       if (zeta <= 1) {
         // Critically damped to underdamped
@@ -4983,7 +5817,7 @@
         this.bn = (4 * PI) / (this.d * pds) - 1;
       }
       this.bn = round$1(clamp$1(this.bn, -1, 1), 3);
-      this.pd = round$1(clamp$1(this.pd, 10 * globals.timeScale, maxSpringParamValue * globals.timeScale), 3);
+      this.pd = round$1(clamp$1(this.pd, 10, maxSpringParamValue), 3);
     }
 
     compute() {
@@ -5018,7 +5852,54 @@
         solverTime += timeStep;
         iterations++;
       }
-      this.settlingDuration = round$1(this.solverDuration * K, 0) * globals.timeScale;
+      this._settlingDuration = round$1(this.solverDuration * K, 0);
+    }
+
+    get settlingDuration() {
+      return fromMs(this._settlingDuration);
+    }
+
+    /**
+     * Lowest settlingDuration stretch can reach, the rest detection window scaled to the current
+     * time unit. stretch refuses any target at or below it.
+     * @return {Number}
+     */
+    get minSettlingDuration() {
+      return fromMs(this.restDuration);
+    }
+
+    /**
+     * Retunes stiffness, damping and velocity so the spring settles at the given duration,
+     * keeping its bounce and curve shape. Targets at or below minSettlingDuration are refused,
+     * and a target below what the parameter bounds allow lands on that reachable floor instead.
+     * @param {Number} duration The target settlingDuration
+     * @return {this}
+     */
+    stretch(duration) {
+      // Derive the factor from the response part and refine against the solver,
+      // the constant restDuration window makes rest detection not scale invariant.
+      const rest = this.restDuration;
+      const tolerance = this.timeStep * K;
+      duration = toMs(duration);
+      if (!(duration > rest)) return this;
+      for (let i = 0; i < 8; i++) {
+        const previous = this._settlingDuration;
+        if (abs(previous - duration) <= tolerance) break;
+        // Bound the factor so no parameter clamps on its own, a lone clamp would break zeta and
+        // turn the retune into a different spring.
+        const lowest = max(sqrt(this.s / maxSpringParamValue), this.d / maxSpringParamValue, abs(this.v) / maxSpringParamValue);
+        const highest = min(sqrt(this.s / minValue), this.d / minValue);
+        const factor = clamp$1((duration - rest) / (previous - rest), lowest, highest);
+        if (!(factor > 0) || factor === Infinity || factor === 1) break;
+        // Scale each parameter by its time dimension so zeta holds and the response time scales exactly.
+        this.s = clamp$1(round$1(this.s / (factor * factor), 6), minValue, maxSpringParamValue);
+        this.d = clamp$1(round$1(this.d / factor, 6), minValue, maxSpringParamValue);
+        this.v = clamp$1(round$1(this.v / factor, 6), -maxSpringParamValue, maxSpringParamValue);
+        this.pd = clamp$1(round$1(this.pd * factor, 3), 10, maxSpringParamValue);
+        this.compute();
+        if (this._settlingDuration === previous) break;
+      }
+      return this;
     }
 
     get bounce() {
@@ -5032,11 +5913,11 @@
     }
 
     get duration() {
-      return this.pd;
+      return fromMs(this.pd);
     }
 
     set duration(v) {
-      this.pd = clamp$1(setValue(v, 1), 10 * globals.timeScale, maxSpringParamValue * globals.timeScale);
+      this.pd = clamp$1(toMs(setValue(v, 1)), 10, maxSpringParamValue);
       this.calculateSDFromBD();
       this.compute();
     }
@@ -5084,7 +5965,10 @@
    * @param {SpringParams} [parameters]
    * @returns {Spring}
    */
-  const spring = (parameters) => new Spring(parameters);
+  const springFactory = (parameters) => new Spring(parameters);
+
+  /** Creates a spring easing from its physical parameters. */
+  const spring = /** @type {typeof springFactory} */(makeTweakable('Ease', 'spring', springFactory));
 
   /**
    * @deprecated createSpring() is deprecated use spring() instead
@@ -5122,7 +6006,11 @@
       const matchParent = !parent || nextLookup.parent === parent;
       if (matchTarget && matchProperty && matchParent) {
         anim = nextLookup.animation;
-        try { anim.commitStyles(); } catch {}      anim.cancel();
+        // A canceled animation has no effect left: its styles were committed when it was canceled, and a
+        // commit now would write the current computed value over later inline changes.
+        if (anim.playState !== 'idle') {
+          try { anim.commitStyles(); } catch {}      }
+        anim.cancel();
         removeChild(WAAPIAnimationsLookups, nextLookup);
         const lookupParent = nextLookup.parent;
         if (lookupParent) {
@@ -5155,14 +6043,19 @@
     const animTotalDuration = params.delay + (+params.duration * params.iterations);
     animation.playbackRate = parent._speed;
     if (parent.paused) animation.pause();
-    if (parent.duration < animTotalDuration) {
-      parent.duration = animTotalDuration;
+    if (parent._duration < animTotalDuration) {
+      parent._duration = animTotalDuration;
       parent.controlAnimation = animation;
     }
     parent.animations.push(animation);
     removeWAAPIAnimation($el, property);
     addChild(WAAPIAnimationsLookups, { parent, animation, $el, property, _next: null, _prev: null });
-    const handleRemove = () => removeWAAPIAnimation($el, property, parent);
+    const handleRemove = event => {
+      // Drop a queued finish that outlives a seek, a normal pause at the finished time still completes.
+      if (event.type === 'finish' && animation.playState !== 'finished' &&
+          (parent.completed || animation.currentTime !== event.currentTime)) return;
+      removeWAAPIAnimation($el, property, parent);
+    };
     animation.oncancel = handleRemove;
     animation.onremove = handleRemove;
     if (!parent.persist) {
@@ -5203,22 +6096,33 @@
    * @param  {String|Boolean} [unit]
    */
   function get(targetSelector, propName, unit) {
-    const targets = registerTargets(targetSelector);
-    if (!targets.length) return;
-    const [ target ] = targets;
+    // Skip registerTargets for an already registered target so repeated reads like editor live values
+    // stay allocation free.
+    /** @type {Target|null} */
+    let target = targetSelector && /** @type {Target} */(targetSelector)[replaceLookupsSymbol] ? /** @type {Target} */(targetSelector) : null;
+    if (!target) {
+      const targets = registerTargets(targetSelector);
+      if (!targets.length) return;
+      target = targets[0];
+    }
     const tweenType = getTweenType(target, propName);
     const normalizePropName = sanitizePropertyName(propName, target, tweenType);
     let originalValue = getOriginalAnimatableValue(target, normalizePropName);
     if (isUnd(unit)) {
+      // Return a color in the rgba form that animate writes, the browser computes some colors in oklab or color().
+      if (isStr(originalValue) && isCol(originalValue)) {
+        const [r, g, b, a] = convertColorStringValuesToRgbaArray(originalValue);
+        return `rgba(${r},${g},${b},${a})`;
+      }
       return originalValue;
     } else {
-      decomposeRawValue(originalValue, decomposedOriginalValue);
-      if (decomposedOriginalValue.t === valueTypes.NUMBER || decomposedOriginalValue.t === valueTypes.UNIT) {
+      const { t, n, u } = decomposeRawValue(originalValue);
+      if (t === valueTypes.NUMBER || t === valueTypes.UNIT) {
         if (unit === false) {
-          return decomposedOriginalValue.n;
+          return n;
         } else {
-          const convertedValue = convertValueUnit(/** @type {DOMTarget} */(target), decomposedOriginalValue, /** @type {String} */(unit), false);
-          return `${round$1(convertedValue.n, globals.precision)}${convertedValue.u}`;
+          const convertedValue = convertValueUnit(/** @type {DOMTarget} */(target), n, u, /** @type {String} */(unit), t, false);
+          return `${round$1(convertedValue, globals.precision)}${unit}`;
         }
       }
     }
@@ -5234,7 +6138,7 @@
     if (globals.editor && globals.editor.addSet) {
       return globals.editor.addSet(targets, parameters);
     }
-    parameters.duration = minValue;
+    parameters.duration = 0;
     // Do not overrides currently active tweens by default
     parameters.composition = setValue(parameters.composition, compositionTypes.none);
     // Skip init() and force rendering by playing the animation
@@ -5263,8 +6167,6 @@
     );
     return targetsArray;
   };
-
-  
 
   
 
@@ -5445,13 +6347,13 @@
       /** @type {Boolean|DraggableCursorParams} */
       this.cursor = false;
       /** @type {Spring} */
-      this.releaseXSpring = hasSpring ? /** @type {Spring} */(ease) : spring({
+      this.releaseXSpring = hasSpring ? /** @type {Spring} */(ease) : new Spring({
         mass: setValue(parameters.releaseMass, 1),
         stiffness: setValue(parameters.releaseStiffness, 80),
         damping: setValue(parameters.releaseDamping, 20),
       });
       /** @type {Spring} */
-      this.releaseYSpring = hasSpring ? /** @type {Spring} */(ease) : spring({
+      this.releaseYSpring = hasSpring ? /** @type {Spring} */(ease) : new Spring({
         mass: setValue(parameters.releaseMass, 1),
         stiffness: setValue(parameters.releaseStiffness, 80),
         damping: setValue(parameters.releaseDamping, 20),
@@ -5540,7 +6442,7 @@
       /** @type {Number} */
       this.velocityTime = now();
       /** @type {Number} */
-      this.velocity = 0;
+      this._velocity = 0;
       /** @type {Number} */
       this.angle = 0;
       /** @type {JSAnimation} */
@@ -5555,6 +6457,7 @@
       this.touchActionStyles = null;
       this.transforms = new Transforms(this.$target);
       this.overshootCoords = { x: 0, y: 0 };
+      const overshootDuration = fromMs(1);
       this.overshootTicker = new Timer({
         autoplay: false,
         onUpdate: () => {
@@ -5562,8 +6465,8 @@
           this.manual = true;
           // Use a duration of 1 to prevent the animatable from completing immediately to prevent issues with onSettle()
           // https://github.com/juliangarnier/anime/issues/1045
-          if (!this.disabled[0]) this.animate[this.xProp](this.overshootCoords.x, 1);
-          if (!this.disabled[1]) this.animate[this.yProp](this.overshootCoords.y, 1);
+          if (!this.disabled[0]) this.animate[this.xProp](this.overshootCoords.x, overshootDuration);
+          if (!this.disabled[1]) this.animate[this.yProp](this.overshootCoords.y, overshootDuration);
         },
         onComplete: () => {
           this.manual = false;
@@ -5614,7 +6517,7 @@
         if (!this.manual) {
           this.deltaX = 0;
           this.deltaY = 0;
-          this.velocity = 0;
+          this._velocity = 0;
           this.velocityStack[0] = 0;
           this.velocityStack[1] = 0;
           this.velocityStack[2] = 0;
@@ -5624,7 +6527,7 @@
       };
       this.resizeTicker = new Timer({
         autoplay: false,
-        duration: 150 * globals.timeScale,
+        duration: fromMs(150),
         onComplete: () => {
           this.onResize(this);
           this.refresh();
@@ -5654,16 +6557,17 @@
       const prevTime = this.velocityTime;
       const curTime = now();
       const elapsed = curTime - prevTime;
-      if (elapsed < 17) return this.velocity;
+      if (elapsed < 17) return this._velocity;
       this.velocityTime = curTime;
       const velocityStack = this.velocityStack;
       const vMul = this.velocityMultiplier;
-      const minV = this.minVelocity;
-      const maxV = this.maxVelocity;
+      // Clamp in px per ms, minVelocity and maxVelocity are in px per time unit like velocity.
+      const minV = fromMs(this.minVelocity);
+      const maxV = fromMs(this.maxVelocity);
       const vi = this.velocityStackIndex;
       velocityStack[vi] = round$1(clamp$1((sqrt(dx * dx + dy * dy) / elapsed) * vMul, minV, maxV), 5);
       const velocity = max(velocityStack[0], velocityStack[1], velocityStack[2]);
-      this.velocity = velocity;
+      this._velocity = velocity;
       this.velocityStackIndex = (vi + 1) % 3;
       return velocity;
     }
@@ -5718,6 +6622,11 @@
 
     set y(y) {
       this.setY(y, false);
+    }
+
+    // Read the velocity in px per time unit, the release physics keeps it in px per ms.
+    get velocity() {
+      return toMs(this._velocity);
     }
 
     get progressX() {
@@ -5880,7 +6789,7 @@
       this.dragSpeed = setValue(parseDraggableFunctionParameter(params.dragSpeed, this), 1);
       this.dragThreshold = this.isFinePointer ? dragThreshold.mouse : dragThreshold.touch;
       this.minVelocity = setValue(parseDraggableFunctionParameter(params.minVelocity, this), 0);
-      this.maxVelocity = setValue(parseDraggableFunctionParameter(params.maxVelocity, this), 50);
+      this.maxVelocity = setValue(parseDraggableFunctionParameter(params.maxVelocity, this), toMs(50));
       this.velocityMultiplier = setValue(parseDraggableFunctionParameter(params.velocityMultiplier, this), 1);
       this.cursor = parsedCursorStyles === false ? false : cursorStyles;
       this.updateBoundingValues();
@@ -6007,7 +6916,7 @@
         new JSAnimation(scroll, {
           x: round$1(scroll.x + (l ? l - gap : r ? r + gap : 0), 0),
           y: round$1(scroll.y + (t ? t - gap : b ? b + gap : 0), 0),
-          duration: isUnd(duration) ? 350 * globals.timeScale : duration,
+          duration: isUnd(duration) ? fromMs(350) : duration,
           ease,
           onUpdate: () => {
             this.canScroll = false;
@@ -6049,7 +6958,7 @@
         const [ disabledX, disabledY ] = this.disabled;
         const destX = clamp$1(snap$1(x, this.snapX), bl, br);
         const destY = clamp$1(snap$1(y, this.snapY), bt, bb);
-        const dur = isUnd(duration) ? 350 * globals.timeScale : duration;
+        const dur = isUnd(duration) ? fromMs(350) : duration;
         if (!disabledX && (ob === 1 || ob === 3)) this.animate[this.xProp](destX, dur, ease);
         if (!disabledY && (ob === 2 || ob === 3)) this.animate[this.yProp](destY, dur, ease);
       }
@@ -6089,7 +6998,7 @@
       this.pointer[7] = y;
       this.deltaX = 0;
       this.deltaY = 0;
-      this.velocity = 0;
+      this._velocity = 0;
       this.velocityStack[0] = 0;
       this.velocityStack[1] = 0;
       this.velocityStack[2] = 0;
@@ -6245,8 +7154,8 @@
         const directionX = dx === cr ? cx > cr ? -1 : 1 : cx < cl ? -1 : 1;
         const distanceX = round$1(cx - dx, 0);
         springX.velocity = disabledY && hasReleaseSpring ? distanceX ? (ds * directionX) / abs(distanceX) : 0 : pv;
-        const { ease, settlingDuration, restDuration } = springX;
-        durationX = cx === dx ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - (restDuration * globals.timeScale);
+        const { ease, settlingDuration, minSettlingDuration } = springX;
+        durationX = cx === dx ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - minSettlingDuration;
         if (hasReleaseSpring) easeX = ease;
         if (durationX > longestReleaseDuration) longestReleaseDuration = durationX;
       }
@@ -6255,8 +7164,8 @@
         const directionY = dy === cb ? cy > cb ? -1 : 1 : cy < ct ? -1 : 1;
         const distanceY = round$1(cy - dy, 0);
         springY.velocity = disabledX && hasReleaseSpring ? distanceY ? (ds * directionY) / abs(distanceY) : 0 : pv;
-        const { ease, settlingDuration, restDuration } = springY;
-        durationY = cy === dy ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - (restDuration * globals.timeScale);
+        const { ease, settlingDuration, minSettlingDuration } = springY;
+        durationY = cy === dy ? 0 : hasReleaseSpring ? settlingDuration : settlingDuration - minSettlingDuration;
         if (hasReleaseSpring) easeY = ease;
         if (durationY > longestReleaseDuration) longestReleaseDuration = durationY;
       }
@@ -6344,7 +7253,7 @@
       this.pointer[5] = 0;
       this.pointer[6] = 0;
       this.pointer[7] = 0;
-      this.velocity = 0;
+      this._velocity = 0;
       this.velocityStack[0] = 0;
       this.velocityStack[1] = 0;
       this.velocityStack[2] = 0;
@@ -6466,7 +7375,7 @@
    * @return {Timer}
    */
   const sync = (callback = noop) => {
-    return new Timer({ duration: 1 * globals.timeScale, onComplete: callback }, null, 0).resume();
+    return new Timer({ duration: fromMs(1), onComplete: callback }, null, 0).resume();
   };
 
   /**
@@ -6575,11 +7484,14 @@
       globals.defaults = this.defaults;
       const mqs = this.mediaQueryLists;
       for (let mq in mqs) this.matches[mq] = mqs[mq].matches;
-      const returned = cb(this);
-      scope.current = activeScope;
-      scope.root = activeRoot;
-      globals.defaults = activeDefaults;
-      return returned;
+      // Restore the outer scope even when cb throws, so later objects never register to this scope.
+      try {
+        return cb(this);
+      } finally {
+        scope.current = activeScope;
+        scope.root = activeRoot;
+        globals.defaults = activeDefaults;
+      }
     }
 
     /**
@@ -6784,6 +7696,11 @@
       /** @type {Number} */
       this.prevScrollY = 0;
       /** @type {Number} */
+      this.prevScrollTime = 0;
+      // Keep the ms between the last two scroll samples, so the velocity and the sync smoothing measure the same step.
+      /** @type {Number} */
+      this.scrollDeltaTime = 0;
+      /** @type {Number} */
       this.scrollWidth = 0;
       /** @type {Number} */
       this.scrollHeight = 0;
@@ -6796,19 +7713,20 @@
       /** @type {Timer} */
       this.scrollTicker = new Timer({
         autoplay: false,
-        onBegin: () => this.dataTimer.resume(),
         onUpdate: () => {
           const backwards = this.backwardX || this.backwardY;
           forEachChildren(this, (/** @type {ScrollObserver} */child) => child.handleScroll(), backwards);
-        },
-        onComplete: () => this.dataTimer.pause()
+        }
       }).init();
       /** @type {Timer} */
       this.dataTimer = new Timer({
         autoplay: false,
-        frameRate: 30,
-        onUpdate: (/** @type {Timer} */self) => {
-          const dt = self.deltaTime;
+        onUpdate: () => {
+          const time = engine._currentTime;
+          // Measure one engine frame after a pause, the scroll moved during that frame only
+          this.scrollDeltaTime = this.prevScrollTime ? time - this.prevScrollTime : engine._deltaTime;
+          const dt = fromMs(this.scrollDeltaTime);
+          this.prevScrollTime = time;
           const px = this.prevScrollX;
           const py = this.prevScrollY;
           const nx = this.scrollX;
@@ -6825,7 +7743,7 @@
       /** @type {Timer} */
       this.resizeTicker = new Timer({
         autoplay: false,
-        duration: 250 * globals.timeScale,
+        duration: fromMs(250),
         onComplete: () => {
           this.updateWindowBounds();
           this.refreshScrollObservers();
@@ -6835,11 +7753,10 @@
       /** @type {Timer} */
       this.wakeTicker = new Timer({
         autoplay: false,
-        duration: 500 * globals.timeScale,
-        onBegin: () => {
-          this.scrollTicker.resume();
-        },
+        duration: fromMs(500),
         onComplete: () => {
+          this.prevScrollTime = 0;
+          this.dataTimer.pause();
           this.scrollTicker.pause();
         }
       }).init();
@@ -6894,18 +7811,13 @@
     refreshScrollObservers() {
       forEachChildren(this, (/** @type {ScrollObserver} */child) => {
         if (!child.ready) return;
-        if (child._debug) {
-          child.removeDebug();
-        }
+        if (child._debug && child.$debug) child.$debug.style.display = 'none';
       });
       this.updateBounds();
       forEachChildren(this, (/** @type {ScrollObserver} */child) => {
         if (!child.ready) return;
         child.refresh();
         child.onResize(child);
-        if (child._debug) {
-          child.debug();
-        }
       });
     }
 
@@ -6918,6 +7830,10 @@
 
     handleScroll() {
       this.updateScrollCoords();
+      // Resume the timers before the engine ticks so the observers update on the first frame of a scroll
+      // Resume the data timer first so the observers read an up to date direction and velocity
+      this.dataTimer.resume();
+      this.scrollTicker.resume();
       this.wakeTicker.restart();
     }
 
@@ -6972,12 +7888,12 @@
                   v === 'bottom' || v === 'right' || v === 'end' || clampMax ? '100%' :
                   v === 'center' ? '50%' :
                   v;
-    const { n, u } = decomposeRawValue(value, decomposedOriginalValue);
+    const { t, n, u } = decomposeRawValue(value);
     let px = n;
     if (u === '%') {
       px = (n / 100) * size;
     } else if (u) {
-      px = convertValueUnit($el, decomposedOriginalValue, 'px', true).n;
+      px = convertValueUnit($el, n, u, 'px', t, true);
     }
     if (clampMax && under < 0) px += under;
     if (clampMin && over > 0) px += over;
@@ -7042,7 +7958,7 @@
 
   let scrollerIndex = 0;
 
-  const debugColors$1 = ['#FF4B4B','#FF971B','#FFC730','#F9F640','#7AFF5A','#18FF74','#17E09B','#3CFFEC','#05DBE9','#33B3F1','#638CF9','#C563FE','#FF4FCF','#F93F8A'];
+  const debugColors$1 = ['#B7FF54', '#FF4B4B'];
 
   class ScrollObserver {
     /**
@@ -7166,7 +8082,6 @@
           this.target = target || doc.body;
           this.refresh();
         }
-        if (this._debug) this.debug();
       });
     }
 
@@ -7241,43 +8156,58 @@
       }
       if (this.debugStyles) {
         this.debugStyles.revert();
-        this.$debug = null;
+        this.debugStyles = null;
       }
       return this;
     }
 
-    debug() {
-      this.removeDebug();
+    /**
+     * Rebuilds the debug overlay. Pass the previous observer to reuse its overlay element.
+     * @param {ScrollObserver} [previous]
+     * @return {this}
+     */
+    refreshDebug(previous) {
+      if (previous && !this._debug) return this;
+      if (previous && !this.$debug && previous.$debug
+        && previous.container.element === this.container.element) {
+        this.$debug = previous.$debug;
+        this.debugStyles = previous.debugStyles;
+        previous.$debug = null;
+        previous.debugStyles = null;
+      }
+      if (!this.ready) return this;
       const container = this.container;
       const isHori = this.horizontal;
-      const $existingDebug = container.element.querySelector(':scope > .animejs-onscroll-debug');
-      const $debug = doc.createElement('div');
-      const $thresholds = doc.createElement('div');
-      const $triggers = doc.createElement('div');
-      const color = debugColors$1[this.index % debugColors$1.length];
-      const useWin = container.useWin;
-      const containerWidth = useWin ? container.winWidth : container.width;
-      const containerHeight = useWin ? container.winHeight : container.height;
-      const scrollWidth = container.scrollWidth;
-      const scrollHeight = container.scrollHeight;
-      const size = this.container.width > 360 ? 320 : 260;
-      const offLeft = isHori ? 0 : 10;
-      const offTop = isHori ? 10 : 0;
-      const half = isHori ? 24 : size / 2;
-      const labelHeight = isHori ? half : 15;
-      const labelWidth = isHori ? 60 : half;
-      const labelSize = isHori ? labelWidth : labelHeight;
-      const repeat = isHori ? 'repeat-x' : 'repeat-y';
-      /**
-       * @param {Number} v
-       * @return {String}
-       */
-      const gradientOffset = v => isHori ? '0px '+(v)+'px' : (v)+'px'+' 2px';
-      /**
-       * @param {String} c
-       * @return {String}
-       */
-      const lineCSS = (c) => `linear-gradient(${isHori ? 90 : 0}deg, ${c} 2px, transparent 1px)`;
+      let $debug = this.$debug;
+      /** @type {HTMLElement} */
+      let $containerMarkers;
+      /** @type {HTMLElement} */
+      let $targetMarkers;
+      if (!$debug) {
+        $debug = doc.createElement('div');
+        $containerMarkers = doc.createElement('div');
+        $targetMarkers = doc.createElement('div');
+        $debug.classList.add('animejs-onscroll-debug');
+        for (let i = 0; i < 4; i++) {
+          const $marker = doc.createElement('div');
+          const $line = doc.createElement('div');
+          const $text = doc.createElement('div');
+          $marker.appendChild($line);
+          $marker.appendChild($text);
+          (i > 1 ? $containerMarkers : $targetMarkers).appendChild($marker);
+        }
+        $debug.appendChild($containerMarkers);
+        $debug.appendChild($targetMarkers);
+        this.$debug = $debug;
+      } else {
+        $containerMarkers = /** @type {HTMLElement} */($debug.children[0]);
+        $targetMarkers = /** @type {HTMLElement} */($debug.children[1]);
+      }
+      const inset = 10;
+      const containerSize = isHori ? container.width : container.height;
+      const scrollSize = isHori ? container.scrollWidth : container.scrollHeight;
+      const crossSize = Math.max(0, (isHori ? container.height : container.width) - inset * 2);
+      const zIndex = $debug.style.zIndex || container.zIndex++;
       /**
        * @param {String} p
        * @param {Number} l
@@ -7287,92 +8217,71 @@
        * @return {String}
        */
       const baseCSS = (p, l, t, w, h) => `position:${p};left:${l}px;top:${t}px;width:${w}px;height:${h}px;`;
-      $debug.style.cssText = `${baseCSS('absolute', offLeft, offTop, isHori ? scrollWidth : size, isHori ? size : scrollHeight)}
+      $debug.style.cssText = `${baseCSS('absolute', isHori ? 0 : inset, isHori ? inset : 0, isHori ? scrollSize : crossSize, isHori ? crossSize : scrollSize)}
       pointer-events: none;
-      z-index: ${this.container.zIndex++};
-      display: flex;
-      flex-direction: ${isHori ? 'column' : 'row'};
-      filter: drop-shadow(0px 1px 0px rgba(0,0,0,.75));
+      z-index: ${zIndex};
     `;
-      $thresholds.style.cssText = `${baseCSS('sticky', 0, 0, isHori ? containerWidth : half, isHori ? half : containerHeight)}`;
-      if (!$existingDebug) {
-        $thresholds.style.cssText += `background:
-        ${lineCSS('#FFFF')}${gradientOffset(half-10)} / ${isHori ? '100px 100px' : '100px 100px'} ${repeat},
-        ${lineCSS('#FFF8')}${gradientOffset(half-10)} / ${isHori ? '10px 10px' : '10px 10px'} ${repeat};
-      `;
-      }
-      $triggers.style.cssText = `${baseCSS('relative', 0, 0, isHori ? scrollWidth : half, isHori ? half : scrollHeight)}`;
-      if (!$existingDebug) {
-        $triggers.style.cssText += `background:
-        ${lineCSS('#FFFF')}${gradientOffset(0)} / ${isHori ? '100px 10px' : '10px 100px'} ${repeat},
-        ${lineCSS('#FFF8')}${gradientOffset(0)} / ${isHori ? '10px 0px' : '0px 10px'} ${repeat};
-      `;
-      }
-      const labels = [' enter: ', ' leave: '];
+      $containerMarkers.style.cssText = `${baseCSS('sticky', 0, 0, isHori ? containerSize : crossSize, isHori ? crossSize : containerSize)}`;
+      $targetMarkers.style.cssText = `${baseCSS('absolute', 0, 0, isHori ? scrollSize : crossSize, isHori ? crossSize : scrollSize)}`;
       this.coords.forEach((v, i) => {
-        const isView = i > 1;
-        const value = (isView ? 0 : this.offset) + v;
-        const isTail = i % 2;
-        const isFirst = value < labelSize;
-        const isOver = value > (isView ? isHori ? containerWidth : containerHeight : isHori ? scrollWidth : scrollHeight) - labelSize;
-        const isFlip = (isView ? isTail && !isFirst : !isTail && !isFirst) || isOver;
-        const $label = doc.createElement('div');
-        const $text = doc.createElement('div');
-        const dirProp = isHori ? isFlip ? 'right' : 'left' : isFlip ? 'bottom' : 'top';
-        const flipOffset = isFlip ? (isHori ? labelWidth : labelHeight) + (!isView ? isHori ? -1 : -2 : isHori ? -1 : isOver ? 0 : -2) : !isView ? isHori ? 1 : 0 : isHori ? 1 : 0;
-        // $text.innerHTML = `${!isView ? '' : labels[isTail] + ' '}${this.id}: ${this.thresholds[i]} ${isView ? '' : labels[isTail]}`;
-        $text.innerHTML = `${this.id}${labels[isTail]}${this.thresholds[i]}`;
-        $label.style.cssText = `${baseCSS('absolute', 0, 0, labelWidth, labelHeight)}
-        display: flex;
-        flex-direction: ${isHori ? 'column' : 'row'};
-        justify-content: flex-${isView ? 'start' : 'end'};
-        align-items: flex-${isFlip ? 'end' : 'start'};
-        border-${dirProp}: 2px ${isTail ? 'solid' : 'solid'} ${color};
-      `;
+        const isContainer = i > 1;
+        const isLeave = i % 2 === 1;
+        const value = (isContainer ? 0 : this.offset) + v;
+        const axisSize = isContainer ? containerSize : scrollSize;
+        const alignBefore = value > axisSize / 2;
+        const lineOffset = value === 0 ? 1 : alignBefore ? -1 : 0;
+        const color = debugColors$1[+isLeave];
+        const crossCSS = isHori
+          ? isContainer ? 'top:0;' : 'bottom:0;'
+          : isContainer ? 'left:0;' : 'right:0;';
+        const axisCSS = isHori
+          ? alignBefore ? `right:${-lineOffset}px;` : `left:${lineOffset}px;`
+          : alignBefore ? `bottom:${-lineOffset}px;` : `top:${lineOffset}px;`;
+        const $layer = isContainer ? $containerMarkers : $targetMarkers;
+        const $marker = /** @type {HTMLElement} */($layer.children[+isLeave]);
+        const $line = /** @type {HTMLElement} */($marker.children[0]);
+        const $text = /** @type {HTMLElement} */($marker.children[1]);
+        $marker.style.cssText = isHori
+          ? baseCSS('absolute', value, 0, 0, crossSize)
+          : baseCSS('absolute', 0, value, crossSize, 0);
+        $line.style.cssText = isHori
+          ? `position:absolute;left:${lineOffset}px;top:0;width:1px;height:100%;background-image:repeating-linear-gradient(${color} 0 2px,transparent 2px 4px);background-position-y:${isContainer ? 0 : 2}px;`
+          : `position:absolute;left:0;top:${lineOffset}px;width:100%;height:1px;background-image:repeating-linear-gradient(90deg,${color} 0 2px,transparent 2px 4px);background-position-x:${isContainer ? 0 : 2}px;`;
+        $text.textContent = `${isContainer ? 'container' : 'target'}: ${this.thresholds[i]}`;
         $text.style.cssText = `
+        position: absolute;
+        ${crossCSS}
+        ${axisCSS}
+        max-width: 140px;
         overflow: hidden;
-        max-width: ${(size / 2) - 10}px;
-        height: ${labelHeight};
-        margin-${isHori ? isFlip ? 'right' : 'left' : isFlip ? 'bottom' : 'top'}: -2px;
-        padding: 1px;
+        padding: 2px 3px;
+        border-radius: 2px;
+        background-color: ${color};
+        color: #000;
         font-family: ui-monospace, monospace;
         font-size: 10px;
-        letter-spacing: -.025em;
-        line-height: 9px;
         font-weight: 600;
-        text-align: ${isHori && isFlip || !isHori && !isView ? 'right' : 'left'};
-        white-space: pre;
+        letter-spacing: -.025em;
+        line-height: 10px;
         text-overflow: ellipsis;
-        color: ${isTail ? color : 'rgba(0,0,0,.75)'};
-        background-color: ${isTail ? 'rgba(0,0,0,.65)' : color};
-        border: 2px solid ${isTail ? color : 'transparent'};
-        border-${isHori ? isFlip ? 'top-left' : 'top-right' : isFlip ? 'top-left' : 'bottom-left'}-radius: 5px;
-        border-${isHori ? isFlip ? 'bottom-left' : 'bottom-right' : isFlip ? 'top-right' : 'bottom-right'}-radius: 5px;
+        white-space: nowrap;
       `;
-        $label.appendChild($text);
-        let position = value - flipOffset + (isHori ? 1 : 0);
-        $label.style[isHori ? 'left' : 'top'] = `${position}px`;
-        // $label.style[isHori ? 'left' : 'top'] = value - flipOffset + (!isFlip && isFirst && !isView ? 1 : isFlip ? 0 : -2) + 'px';
-        (isView ? $thresholds : $triggers).appendChild($label);
       });
 
-      $debug.appendChild($thresholds);
-      $debug.appendChild($triggers);
-      container.element.appendChild($debug);
-
-      if (!$existingDebug) $debug.classList.add('animejs-onscroll-debug');
-      this.$debug = $debug;
-      const containerPosition = get(container.element, 'position');
-      if (containerPosition === 'static') {
+      if (!$debug.isConnected) container.element.appendChild($debug);
+      if (!this.debugStyles && get(container.element, 'position') === 'static') {
         this.debugStyles = set(container.element, { position: 'relative '});
       }
+      return this;
+    }
 
+    /** @return {this} */
+    debug() {
+      return this.refreshDebug();
     }
 
     updateBounds() {
-      if (this._debug) {
-        this.removeDebug();
-      }
+      if (this._debug && this.$debug) this.$debug.style.display = 'none';
       let stickys;
       const $target = this.target;
       const container = this.container;
@@ -7519,7 +8428,8 @@
           if (/** @type {Number} */(syncSmooth) < 1) {
             const step = 0.0001;
             const snap = lp < p && p === 1 ? step : lp > p && !p ? -step : 0;
-            p = round$1(lerp$1(lp, p, lerp$1(.01, .2, /** @type {Number} */(syncSmooth))) + snap, 6);
+            // Scale the damping time from 2500ms at 0 to 11ms at 1 on a log scale, so .99 barely smooths and .1 catches up over seconds
+            p = round$1(damp$1(lp, p, container.scrollDeltaTime, .004 * 227 ** /** @type {Number} */(syncSmooth)) + snap, 6);
           }
         } else if (syncEase) {
           p = syncEase(p);
@@ -7620,7 +8530,13 @@
    * @param {ScrollObserverParams} [parameters={}]
    * @return {ScrollObserver}
    */
-  const onScroll = (parameters = {}) => new ScrollObserver(parameters);
+  const onScrollFactory = (parameters = {}) => new ScrollObserver(parameters);
+
+  /**
+   * Creates a scroll observer, linking a scroll position to an animation's playback.
+   * @type {typeof onScrollFactory}
+   */
+  const onScroll = /** @type {typeof onScrollFactory} */(makeTweakable('OnScroll', 'onScroll', onScrollFactory));
 
   
 
@@ -7665,9 +8581,15 @@
    * @return {EasingFunction}
    */
 
-  const cubicBezier = (mX1 = 0.5, mY1 = 0.0, mX2 = 0.5, mY2 = 1.0) => (mX1 === mY1 && mX2 === mY2) ? none :
+  const cubicBezierFactory = (mX1, mY1, mX2, mY2) =>
     t => t === 0 || t === 1 ? t :
     calcBezier(binarySubdivide(t, mX1, mX2), mY1, mY2);
+
+  const tweakableCubicBezier = makeTweakable('Ease', 'cubicBezier', cubicBezierFactory);
+
+  const cubicBezier = (mX1 = 0.5, mY1 = 0.0, mX2 = 0.5, mY2 = 1.0) =>
+    (mX1 === mY1 && mX2 === mY2) ? none :
+    /** @type {EasingFunction} */(tweakableCubicBezier(mX1, mY1, mX2, mY2));
 
   
 
@@ -7678,21 +8600,22 @@
    * @param  {Boolean} [fromStart]
    * @return {EasingFunction}
    */
-  const steps = (steps = 10, fromStart) => {
+  const stepsFactory = (steps = 10, fromStart) => {
     const roundMethod = fromStart ? ceil : floor;
     return t => roundMethod(clamp$1(t, 0, 1) * steps) * (1 / steps);
   };
 
+  /** Creates an easing that moves in equal steps. */
+  const steps = /** @type {typeof stepsFactory} */(makeTweakable('Ease', 'steps', stepsFactory));
+
   
 
   /**
-   * Without parameters, the linear function creates a non-eased transition.
-   * Parameters, if used, creates a piecewise linear easing by interpolating linearly between the specified points.
-   *
+   * Builds the piecewise linear ease, returns none without points. irregular reuses it for its curve.
    * @param  {...(String|Number)} args - Points
    * @return {EasingFunction}
    */
-  const linear = (...args) => {
+  const linearFactory = (...args) => {
     const argsLength = args.length;
     if (!argsLength) return none;
     const totalPoints = argsLength - 1;
@@ -7727,27 +8650,234 @@
 
   
 
+  const tweakableLinear = makeTweakable('Ease', 'linear', linearFactory);
+
+  /**
+   * Without parameters, the linear function creates a non-eased transition.
+   * Parameters, if used, creates a piecewise linear easing by interpolating linearly between the specified points.
+   *
+   * @param  {...(String|Number)} args - Points
+   * @return {EasingFunction}
+   */
+  const linear = (...args) => args.length ? /** @type {EasingFunction} */(tweakableLinear.apply(null, args)) : none;
+
+  /**
+   * @typedef {Object} RandomParams
+   * @property {Number} [min]
+   * @property {Number} [max]
+   * @property {Number} [decimals]
+   * @property {Number|false} [seed] A number seeds a deterministic sequence, false or omitted is unseeded.
+   * @property {Boolean} [perTarget] When true the call returns a generator anime invokes once per target.
+   */
+
+  /**
+   * A 2-arg numeric RNG, the form randomPick and shuffle call.
+   * @callback RandomFunction
+   * @param {Number} min
+   * @param {Number} max
+   * @return {Number}
+   */
+
+  let _seed = 0;
+
+  /**
+   * Generates a random number between min and max (inclusive) with optional decimal precision.
+   * @param  {Number} [min=0]
+   * @param  {Number} [max=1]
+   * @param  {Number} [decimalLength=0]
+   * @return {Number}
+   */
+  const randomNumber = (min = 0, max = 1, decimalLength = 0) => {
+    const m = 10 ** decimalLength;
+    return Math.floor((Math.random() * (max - min + (1 / m)) + min) * m) / m;
+  };
+
+  /**
+   * Creates a seeded pseudorandom generator with the same API as random. Positional args draw a number,
+   * a params object draws a number, or a per target generator with perTarget. min, max and decimals can
+   * be overridden per call.
+   *
+   * @param  {Number} [seed] The seed value, undefined advances a shared counter.
+   * @param  {Number} [seededMin=0] Default minimum of the returned generator.
+   * @param  {Number} [seededMax=1] Default maximum of the returned generator.
+   * @param  {Number} [seededDecimalLength=0] Default decimal places of the returned generator.
+   */
+  const createSeededRandom = (seed, seededMin = 0, seededMax = 1, seededDecimalLength = 0) => {
+    let t = seed === undefined ? _seed++ : seed;
+    const draw = (min, max, decimalLength) => {
+      t += 0x6D2B79F5;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      const m = 10 ** decimalLength;
+      return Math.floor(((((t ^ t >>> 14) >>> 0) / 4294967296) * (max - min + (1 / m)) + min) * m) / m;
+    };
+    /**
+     * @overload
+     * @param {Number} [min]
+     * @param {Number} [max]
+     * @param {Number} [decimalLength]
+     * @return {Number}
+     *
+     * @overload
+     * @param {RandomParams & {
+     *   perTarget: true,
+     * }} opts
+     * @return {() => Number}
+     *
+     * @overload
+     * @param {RandomParams & {
+     *   perTarget?: false,
+     * }} opts
+     * @return {Number}
+     *
+     * @overload
+     * @param {RandomParams} opts
+     * @return {Number | (() => Number)}
+     *
+     * @param {Number|RandomParams} [minOrOpts]
+     * @param {Number} [max]
+     * @param {Number} [decimalLength]
+     * @return {Number | (() => Number)}
+     */
+    function rng(minOrOpts = seededMin, max = seededMax, decimalLength = seededDecimalLength) {
+      if (minOrOpts !== null && typeof minOrOpts === 'object') {
+        const opts = minOrOpts;
+        const optsMin = opts.min == null ? seededMin : opts.min;
+        const optsMax = opts.max == null ? seededMax : opts.max;
+        const optsDecimals = opts.decimals == null ? seededDecimalLength : opts.decimals;
+        return opts.perTarget ? () => draw(optsMin, optsMax, optsDecimals) : draw(optsMin, optsMax, optsDecimals);
+      }
+      return draw(minOrOpts, max, decimalLength);
+    }
+    return rng;
+  };
+
+  /**
+   * Creates the per draw generator for a params object, seeded when seed is a number, unseeded otherwise.
+   * @param  {RandomParams} opts
+   * @return {() => Number}
+   */
+  const createRandomGenerator = (opts) => {
+    const min = opts.min == null ? 0 : opts.min;
+    const max = opts.max == null ? 1 : opts.max;
+    const decimals = opts.decimals == null ? 0 : opts.decimals;
+    if (opts.seed === undefined || opts.seed === false) return () => randomNumber(min, max, decimals);
+    const rng = createSeededRandom(/** @type {Number} */(opts.seed), min, max, decimals);
+    return () => /** @type {Number} */(rng());
+  };
+
+  /**
+   * Draws one value, or returns a per target generator when perTarget is set.
+   * @param {RandomParams} opts
+   */
+  const resolveRandomFromOpts = (opts) => {
+    const generator = createRandomGenerator(opts);
+    return opts.perTarget ? generator : generator();
+  };
+
+  const randomTweakable = makeTweakable('Random', 'random', resolveRandomFromOpts);
+
+  /**
+   * Generates a random number between min and max (inclusive) with optional decimal precision. Passing a
+   * params object instead of positional args returns a value shared across targets, or a per target
+   * generator when perTarget is true.
+   *
+   * @overload
+   * @param {Number} [min]
+   * @param {Number} [max]
+   * @param {Number} [decimalLength]
+   * @return {Number}
+   *
+   * @overload
+   * @param {RandomParams & {
+   *   perTarget: true,
+   * }} opts
+   * @return {() => Number}
+   *
+   * @overload
+   * @param {RandomParams & {
+   *   perTarget?: false,
+   * }} opts
+   * @return {Number}
+   *
+   * @overload
+   * @param {RandomParams} opts
+   * @return {Number | (() => Number)}
+   *
+   * @param  {Number|RandomParams} [min=0] The minimum value, or a params object.
+   * @param  {Number} [max=1] The maximum value, inclusive.
+   * @param  {Number} [decimalLength=0] Number of decimal places to round to.
+   * @return {Number | (() => Number)} A number, or a per target generator.
+   */
+  function random(min = 0, max = 1, decimalLength = 0) {
+    if (min !== null && typeof min === 'object') return randomTweakable(/** @type {RandomParams} */(min));
+    return randomNumber(/** @type {Number} */(min), max, decimalLength);
+  }
+
+  /**
+   * Picks a random element from an array or a string
+   *
+   * @template T
+   * @overload
+   * @param {readonly T[]} items
+   * @param {RandomFunction} [rnd]
+   * @return {T}
+   *
+   * @overload
+   * @param {String} items
+   * @param {RandomFunction} [rnd]
+   * @return {String}
+   *
+   * @template T
+   * @overload
+   * @param {String | readonly T[]} items
+   * @param {RandomFunction} [rnd]
+   * @return {String | T}
+   *
+   * @template T
+   * @param    {String | readonly T[]} items - The array or string to pick from
+   * @param    {RandomFunction} [rng] - Optional RNG, defaults to random
+   * @return   {String | T} A random element from the array or character from the string
+   */
+  const randomPick = (items, rng = /** @type {RandomFunction} */(random)) => items[rng(0, items.length - 1)];
+
+  /**
+   * Shuffles an array in-place using the Fisher-Yates algorithm
+   * Adapted from https://bost.ocks.org/mike/shuffle/
+   *
+   * @param  {Array} items - The array to shuffle (will be modified in-place)
+   * @param  {RandomFunction} [rng] - Optional RNG, defaults to random
+   * @return {Array} The same array reference, now shuffled
+   */
+  const shuffle = (items, rng = /** @type {RandomFunction} */(random)) => {
+    let m = items.length, t, i;
+    while (m) { i = rng(0, --m); t = items[m]; items[m] = items[i]; items[i] = t; }
+    return items;
+  };
+
+  
+
   /**
    * Generate random steps
    * @param  {Number} [length] - The number of steps
    * @param  {Number} [randomness] - How strong the randomness is
+   * @param  {Number|false} [seed] - A number repeats the same steps at each call, false or omitted draws new ones
    * @return {EasingFunction}
    */
-  const irregular = (length = 10, randomness = 1) => {
+  const irregularFactory = (length = 10, randomness = 1, seed) => {
+    // Keep one step below a length of 2 so the ease still reaches 1.
+    const total = max(length - 1, 1);
+    const draw = isNum(seed) ? createSeededRandom(seed, 0, 1, 9) : Math.random;
     const values = [0];
-    const total = length - 1;
-    for (let i = 1; i < total; i++) {
-      const previousValue = values[i - 1];
-      const spacing = i / total;
-      const segmentEnd = (i + 1) / total;
-      const randomVariation = spacing + (segmentEnd - spacing) * Math.random();
-      // Mix the even spacing and random variation based on the randomness parameter
-      const randomValue = spacing * (1 - randomness) + randomVariation * randomness;
-      values.push(clamp$1(randomValue, previousValue, 1));
-    }
-    values.push(1);
-    return linear(...values);
+    // Give each step a random speed, so the progress stalls and surges around a constant pace and never holds still or reaches 1 early.
+    // Raise each draw to randomness, so a higher randomness makes more slow steps and 0 gives every step the same speed.
+    for (let i = 0; i < total; i++) values.push(values[i] + pow(draw(), randomness));
+    const sum = values[total];
+    return linearFactory(...values.map(value => value / sum));
   };
+
+  /** Creates an easing that moves in random steps. */
+  const irregular = /** @type {typeof irregularFactory} */(makeTweakable('Ease', 'irregular', irregularFactory));
 
   var index$3 = /*#__PURE__*/Object.freeze({
     __proto__: null,
@@ -7779,17 +8909,17 @@
     return `linear(${points.join(', ')})`;
   };
 
-  const WAAPIEasesLookups = {};
+  /** @type {Record<String, String>} */
+  const WAAPIEasesLookups = Object.create(null);
 
   /**
    * @param  {EasingParam} ease
    * @return {String}
    */
   const parseWAAPIEasing = (ease) => {
-    let parsedEase = WAAPIEasesLookups[ease];
-    if (parsedEase) return parsedEase;
-    parsedEase = 'linear';
+    let parsedEase = 'linear';
     if (isStr(ease)) {
+      if (WAAPIEasesLookups[ease]) return WAAPIEasesLookups[ease];
       if (
         stringStartsWith(ease, 'linear') ||
         stringStartsWith(ease, 'cubic-') ||
@@ -7801,7 +8931,7 @@
         parsedEase = toLowerCase(ease);
       } else {
         const parsed = parseEaseString(ease);
-        if (isFnc(parsed)) parsedEase = parsed === none ? 'linear' : easingToLinear(parsed);
+        parsedEase = parsed === none ? 'linear' : easingToLinear(parsed);
       }
       // Only cache string based easing name, otherwise function arguments get lost
       WAAPIEasesLookups[ease] = parsedEase;
@@ -7845,7 +8975,7 @@
    */
   const normalizeTweenValue = (propName, value, $el, i, parsedTargets) => {
     // Do not try to compute strings with getFunctionValue otherwise it will convert CSS variables
-    let v = isStr(value) ? value : getFunctionValue(/** @type {any} */(value), $el, i, parsedTargets, null, null);
+    let v = isStr(value) ? value : getFunctionValue(/** @type {any} */(value), $el, i, parsedTargets, null);
     if (!isNum(v)) return v;
     if (commonDefaultPXProperties.includes(propName) || stringStartsWith(propName, 'translate')) return `${v}px`;
     if (stringStartsWith(propName, 'rotate') || stringStartsWith(propName, 'skew')) return `${v}deg`;
@@ -7923,7 +9053,6 @@
       const direction = alternate ? reversed ? 'alternate-reverse' : 'alternate' : reversed ? 'reverse' : 'normal';
       /** @type {FillMode} */
       const fill = 'both'; // We use 'both' here because the animation can be reversed during playback
-      const timeScale = (globals.timeScale === 1 ? 1 : K);
 
       /** @type {DOMTargetsArray}] */
       this.targets = parsedTargets;
@@ -7934,7 +9063,7 @@
       /** @type {Callback<this>} */
       this.onComplete = params.onComplete || /** @type {Callback<WAAPIAnimation>} */(/** @type {unknown} */(globals.defaults.onComplete));
       /** @type {Number} */
-      this.duration = 0;
+      this._duration = 0;
       /** @type {Boolean} */
       this.muteCallbacks = false;
       /** @type {Boolean} */
@@ -7965,7 +9094,7 @@
 
         const easeToParse = setValue(params.ease, globals.defaults.ease);
 
-        const easeFunctionResult = getFunctionValue(easeToParse, $el, i, parsedTargets, null, null);
+        const easeFunctionResult = getFunctionValue(easeToParse, $el, i, parsedTargets, null);
         const keyEasing = isFnc(easeFunctionResult) || isStr(easeFunctionResult) ? easeFunctionResult : easeToParse;
 
         const spring = /** @type {Spring} */(easeToParse).ease && easeToParse;
@@ -7973,9 +9102,9 @@
         const easing = parseWAAPIEasing(keyEasing);
 
         /** @type {Number} */
-        const duration = (spring ? /** @type {Spring} */(spring).settlingDuration : getFunctionValue(setValue(params.duration, globals.defaults.duration), $el, i, parsedTargets, null, null)) * timeScale;
+        const duration = spring ? /** @type {Spring} */(spring)._settlingDuration : toMs(getFunctionValue(setValue(params.duration, globals.defaults.duration), $el, i, parsedTargets, null));
         /** @type {Number} */
-        const delay = getFunctionValue(setValue(params.delay, globals.defaults.delay), $el, i, parsedTargets, null, null) * timeScale;
+        const delay = toMs(getFunctionValue(setValue(params.delay, globals.defaults.delay), $el, i, parsedTargets, null));
         /** @type {CompositeOperation} */
         const composite = /** @type {CompositeOperation} */(setValue(params.composition, 'replace'));
 
@@ -8001,9 +9130,9 @@
             const to = /** @type {WAAPITweenOptions} */(tweenOptions).to;
             const from = /** @type {WAAPITweenOptions} */(tweenOptions).from;
             /** @type {Number} */
-            tweenParams.duration = (tweenOptionsSpring ? /** @type {Spring} */(tweenOptionsSpring).settlingDuration : getFunctionValue(setValue(tweenOptions.duration, duration), $el, i, parsedTargets, null, null)) * timeScale;
+            tweenParams.duration = tweenOptionsSpring ? /** @type {Spring} */(tweenOptionsSpring)._settlingDuration : isUnd(tweenOptions.duration) ? duration : toMs(getFunctionValue(tweenOptions.duration, $el, i, parsedTargets, null));
             /** @type {Number} */
-            tweenParams.delay = getFunctionValue(setValue(tweenOptions.delay, delay), $el, i, parsedTargets, null, null) * timeScale;
+            tweenParams.delay = isUnd(tweenOptions.delay) ? delay : toMs(getFunctionValue(tweenOptions.delay, $el, i, parsedTargets, null));
             /** @type {CompositeOperation} */
             tweenParams.composite = /** @type {CompositeOperation} */(setValue(tweenOptions.composition, composite));
             /** @type {String} */
@@ -8076,21 +9205,37 @@
       this.forEach(anim => anim.playbackRate = speed);
     }
 
+    get duration() {
+      return fromMs(this._duration);
+    }
+
     get currentTime() {
       const controlAnimation = this.controlAnimation;
-      const timeScale = globals.timeScale;
-      return this.completed ? this.duration : controlAnimation ? +controlAnimation.currentTime * (timeScale === 1 ? 1 : timeScale) : 0;
+      if (this.completed) return controlAnimation && controlAnimation.playbackRate < 0 ? 0 : this.duration;
+      return controlAnimation ? fromMs(+controlAnimation.currentTime) : 0;
     }
 
     set currentTime(time) {
-      const t = time * (globals.timeScale === 1 ? 1 : K);
+      const t = toMs(time);
+      const mutedBoundary = !this.persist && this.muteCallbacks && (t <= 0 || t >= this._duration);
       this.forEach(anim => {
-        // Make sure the animation playState is not 'paused' in order to properly trigger an onfinish callback.
-        // The "paused" play state supersedes the "finished" play state; if the animation is both paused and finished, the "paused" state is the one that will be reported.
-        // https://developer.mozilla.org/en-US/docs/Web/API/Animation/finish_event
-        // This is not needed for persisting animations since they never finish.
-        if (!this.persist && t >= this.duration) anim.play();
+        // Pause before the seek so no finish event fires and a pending reverse applies on assignment.
+        if (mutedBoundary) {
+          anim.pause();
+        } else if (!this.persist && (t >= this._duration || anim.playbackRate < 0 && t <= 0)) {
+          // Paused native animations do not emit finish events, even at the end.
+          anim.play();
+        }
         anim.currentTime = t;
+        if (mutedBoundary) {
+          if (anim.playbackRate < 0 ? t <= 0 : t >= this._duration) {
+            this.completed = this.paused = true;
+          } else if (!this.paused) {
+            anim.play();
+            // Restore the requested time, play can rewind a negative time.
+            anim.currentTime = t;
+          }
+        }
       });
     }
 
@@ -8099,12 +9244,13 @@
     }
 
     set progress(progress) {
-      this.forEach(anim => anim.currentTime = progress * this.duration || 0);
+      this.forEach(anim => anim.currentTime = progress * this._duration || 0);
     }
 
     resume() {
       if (!this.paused) return this;
       this.paused = false;
+      this.completed = false;
       // TODO: Store the current time, and seek back to the last position
       return this.forEach('play');
     }
@@ -8137,7 +9283,7 @@
     * @param {Boolean} muteCallbacks
     */
     seek(time, muteCallbacks = false) {
-      if (muteCallbacks) this.muteCallbacks = true;
+      this.muteCallbacks = muteCallbacks;
       if (time < this.duration) this.completed = false;
       this.currentTime = time;
       this.muteCallbacks = false;
@@ -8162,11 +9308,6 @@
       this.muteCallbacks = true; // This prevents triggering the onComplete callback and resolving the Promise
       this.commitStyles().forEach('cancel');
       this.animations.length = 0; // Needed to release all animations from memory
-      requestAnimationFrame(() => {
-        this.targets.forEach(($el) => { // Needed to avoid unecessary inline transorms
-          if ($el.style.transform === 'none') $el.style.removeProperty('transform');
-        });
-      });
       return this;
     }
 
@@ -8193,27 +9334,10 @@
       return this;
     }
 
-    /**
-     * @typedef {this & {then: null}} ResolvedWAAPIAnimation
-     */
-
-    /**
-     * @param  {Callback<ResolvedWAAPIAnimation>} [callback]
-     * @return Promise<this>
-     */
-    then(callback = noop) {
-      const then = this.then;
-      const onResolve = () => {
-        this.then = null;
-        callback(/** @type {ResolvedWAAPIAnimation} */(this));
-        this.then = then;
-        this._resolve = noop;
-      };
-      return new Promise(r => {
-        this._resolve = () => r(onResolve());
-        if (this.completed) this._resolve();
-        return this;
-      });
+    // Define then as a getter so getCompletionThen can hide it during resolution without a field on each WAAPIAnimation.
+    /** @return {<T = Omit<this, 'then'>>(callback?: (this: void, self: Omit<this, 'then'>) => T) => Promise<Awaited<T>>} */
+    get then() {
+      return /** @type {any} */(getCompletionThen(this));
     }
   }
 
@@ -8268,10 +9392,12 @@
    * @property {LayoutStateParams} [swapAt]
    * @property {LayoutStateParams} [enterFrom]
    * @property {LayoutStateParams} [leaveTo]
+   * @property {Callback<Timeline, void>} [onComplete]
+   * @property {Callback<Timeline, void>} [onPause]
    */
 
   /**
-   * @typedef {LayoutSpecificAnimationParams & TimerParams & TickableCallbacks<Timeline> & RenderableCallbacks<Timeline>} LayoutAnimationParams
+   * @typedef {LayoutSpecificAnimationParams & Omit<TimerOptions, 'muted'> & Omit<TickableCallbacks<Timeline>, 'onComplete' | 'onPause'> & RenderableCallbacks<Timeline>} LayoutAnimationParams
    */
 
   /**
@@ -8295,6 +9421,8 @@
    *   clientTop: Number,
    *   width: Number,
    *   height: Number,
+   *   originX: Number,
+   *   originY: Number,
    * }} LayoutNodeProperties
    */
 
@@ -8314,6 +9442,7 @@
    * @property {Boolean} isTarget
    * @property {Boolean} isEntering
    * @property {Boolean} isLeaving
+   * @property {Boolean} isScaling
    * @property {Boolean} hasTransform
    * @property {Array<String>} inlineStyles
    * @property {String|null} inlineTransforms
@@ -8336,6 +9465,8 @@
    * @property {Boolean} measuredIsVisible
    * @property {Boolean} measuredIsRemoved
    * @property {Boolean} measuredIsInsideRoot
+   * @property {Boolean} measuredIsScalable
+   * @property {Boolean} measuredFillsBox
    * @property {LayoutNodeProperties} properties
    * @property {LayoutNode|null} _head
    * @property {LayoutNode|null} _tail
@@ -8350,8 +9481,41 @@
    * @return {void}
    */
 
+  /**
+   * @typedef {Object} LayoutTransitionStates
+   * @property {LayoutSnapshot} oldState
+   * @property {LayoutSnapshot} newState
+   */
+
   let layoutId = 0;
   let nodeId = 0;
+
+  /** @type {LayoutTransitionStates|null} */
+  let activeLayoutTransition = null;
+
+  /**
+   * Creates a transition builder that owns its captured layout states.
+   * @param {AutoLayout} layout
+   * @return {(params: LayoutAnimationParams) => Timeline}
+   */
+  function createLayoutTransitionBuilder(layout) {
+    const transition = {
+      oldState: layout.oldState,
+      newState: layout.newState,
+    };
+    return params => {
+      const editor = globals.editor;
+      const previousTransition = activeLayoutTransition;
+      globals.editor = null;
+      activeLayoutTransition = transition;
+      try {
+        return layout.animate(params);
+      } finally {
+        activeLayoutTransition = previousTransition;
+        globals.editor = editor;
+      }
+    };
+  }
 
   /**
    * @param {DOMTarget} root
@@ -8457,6 +9621,7 @@
     node.isTarget = false;
     node.isEntering = false;
     node.isLeaving = false;
+    node.isScaling = false;
     node.isInlined = false;
     node.hasTransform = false;
     node.inlineStyles = [];
@@ -8479,6 +9644,8 @@
     node.measuredIsVisible = false;
     node.measuredIsRemoved = false;
     node.measuredIsInsideRoot = false;
+    node.measuredIsScalable = false;
+    node.measuredFillsBox = false;
     node.properties = /** @type {LayoutNodeProperties} */({
       transform: 'none',
       x: 0,
@@ -8489,6 +9656,8 @@
       clientTop: 0,
       width: 0,
       height: 0,
+      originX: 0,
+      originY: 0,
     });
     node.layout.properties.forEach(prop => node.properties[prop] = 0);
     node._head = null;
@@ -8497,6 +9666,36 @@
     node._next = null;
     return node;
   };
+
+  const scalableTags = ['IMG', 'VIDEO', 'CANVAS'];
+
+  /**
+   * An image, a video, or a canvas that draws only its content, scaled to its box. Its children,
+   * like the sources of a video, never draw. A scale of its new box then shows its old box exactly,
+   * like a 600px wide photo shown at 300px with a scale of 0.5. A decoration measured in pixels,
+   * like a 1px border, would scale too, so it disqualifies the element.
+   * @param {DOMTarget} $el
+   * @param {CSSStyleDeclaration} style
+   * @param {String} transform The computed transform, read before the measure mutes it
+   * @return {Boolean}
+   */
+  const isScalableElement = ($el, style, transform) =>
+    scalableTags.includes($el.tagName) &&
+    style.paddingTop === '0px' && style.paddingRight === '0px' && style.paddingBottom === '0px' && style.paddingLeft === '0px' &&
+    style.borderTopWidth === '0px' && style.borderRightWidth === '0px' && style.borderBottomWidth === '0px' && style.borderLeftWidth === '0px' &&
+    style.borderRadius === '0px' &&
+    style.boxShadow === 'none' &&
+    style.outlineStyle === 'none' &&
+    style.filter === 'none' &&
+    style.backdropFilter === 'none' &&
+    style.clipPath === 'none' &&
+    style.maskImage === 'none' &&
+    style.backgroundImage === 'none' &&
+    style.objectFit !== 'none' && style.objectFit !== 'scale-down' &&
+    !style.objectPosition.includes('px') &&
+    style.scale === 'none' &&
+    style.rotate === 'none' &&
+    !transform.startsWith('matrix3d');
 
   /**
    * @param {LayoutNode} node
@@ -8529,6 +9728,8 @@
     node.measuredHasVisibilityHidden = computedStyle.visibility === 'hidden';
     node.measuredIsVisible = !(node.measuredHasDisplayNone || node.measuredHasVisibilityHidden);
     node.measuredIsRemoved = node.measuredHasDisplayNone || node.measuredHasVisibilityHidden || parentNotRendered;
+    node.measuredIsScalable = !skipMeasurements && isScalableElement($measure, computedStyle, computedTransforms);
+    node.measuredFillsBox = node.measuredIsScalable && computedStyle.objectFit === 'fill';
     // Check if element has adjacent text that would reflow when taken out of flow
     let hasAdjacentText = false;
     let s = $el.previousSibling;
@@ -8614,6 +9815,9 @@
     properties.y = absoluteTop;
     properties.width = width;
     properties.height = height;
+    const origin = node.measuredIsScalable ? computedStyle.transformOrigin.split(' ') : null;
+    properties.originX = origin ? parseFloat(origin[0]) : 0;
+    properties.originY = origin ? parseFloat(origin[1]) : 0;
     return node;
   };
 
@@ -8633,12 +9837,12 @@
    * @param  {LayoutAnimationTimingsParams} params
    */
   const updateNodeTimingParams = (node, params) => {
-    const easeFunctionResult = getFunctionValue(params.ease, node.$el, node.index, node.targets, null, null);
+    const easeFunctionResult = getFunctionValue(params.ease, node.$el, node.index, node.targets, null);
     const keyEasing = isFnc(easeFunctionResult) ? easeFunctionResult : params.ease;
     const hasSpring = !isUnd(keyEasing) && !isUnd(/** @type {Spring} */(keyEasing).ease);
     node.ease = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
-    node.duration = hasSpring ? /** @type {Spring} */(keyEasing).settlingDuration : getFunctionValue(params.duration, node.$el, node.index, node.targets, null, null);
-    node.delay = getFunctionValue(params.delay, node.$el, node.index, node.targets, null, null);
+    node.duration = hasSpring ? /** @type {Spring} */(keyEasing).settlingDuration : getFunctionValue(params.duration, node.$el, node.index, node.targets, null);
+    node.delay = getFunctionValue(params.delay, node.$el, node.index, node.targets, null);
   };
 
   /**
@@ -8737,10 +9941,80 @@
     targetNode.measuredIsRemoved = node.measuredIsRemoved;
     targetNode.measuredHasDisplayNone = node.measuredHasDisplayNone;
     targetNode.measuredHasVisibilityHidden = node.measuredHasVisibilityHidden;
+    targetNode.measuredIsScalable = node.measuredIsScalable;
+    targetNode.measuredFillsBox = node.measuredFillsBox;
     targetNode.hasDisplayNone = node.hasDisplayNone;
     targetNode.isInlined = node.isInlined;
     targetNode.hasVisibilityHidden = node.hasVisibilityHidden;
     return targetNode;
+  };
+
+  /**
+   * @param {DOMTarget} $el
+   * @param {LayoutNodeProperties} properties
+   */
+  const setElementSize = ($el, properties) => {
+    const style = $el.style;
+    style.width = `${properties.width}px`;
+    style.height = `${properties.height}px`;
+    // Overrides user defined min and max to prevents width and height clamping
+    style.minWidth = `auto`;
+    style.minHeight = `auto`;
+    style.maxWidth = `none`;
+    style.maxHeight = `none`;
+  };
+
+  /**
+   * Whether a scale of the new box shows the old box exactly, at every frame. Content that fills its
+   * box stretches with it at any aspect ratio, like a 40 by 30 canvas that becomes 120 by 30. Other
+   * content, cropped or letterboxed by object-fit, needs the same aspect ratio within 1%.
+   * @param {LayoutNode} oldNode
+   * @param {LayoutNode} newNode
+   * @return {Boolean}
+   */
+  const canScaleBetween = (oldNode, newNode) => {
+    const { width: oldWidth, height: oldHeight } = oldNode.properties;
+    const { width: newWidth, height: newHeight } = newNode.properties;
+    if (!oldNode.measuredIsScalable || !newNode.measuredIsScalable || !oldWidth || !oldHeight || !newWidth || !newHeight) return false;
+    if (oldNode.measuredFillsBox && newNode.measuredFillsBox) return true;
+    const ratio = (oldWidth / newWidth) / (oldHeight / newHeight);
+    return ratio > .99 && ratio < 1.01;
+  };
+
+  /**
+   * The transform of a scaling node: its own transform, then the scale that gives its new box the
+   * size of the box in the given state. Both keyframes take the same list of functions, so they
+   * interpolate pairwise.
+   * @param {String} transform
+   * @param {Number} scaleX
+   * @param {Number} scaleY
+   * @return {String}
+   */
+  const getScaledTransform = (transform, scaleX, scaleY) => `${transform === 'none' ? 'matrix(1, 0, 0, 1, 0, 0)' : transform} scale(${scaleX}, ${scaleY})`;
+
+  /**
+   * @param {LayoutNodeProperties} oldProperties
+   * @param {LayoutNodeProperties} newProperties
+   * @return {String}
+   */
+  const getScaledStartTransform = (oldProperties, newProperties) => getScaledTransform(/** @type {String} */(oldProperties.transform), oldProperties.width / newProperties.width, oldProperties.height / newProperties.height);
+
+  /**
+   * The translate that puts the new box of a scaling node, with its start transform, exactly over
+   * its old box. The scale and the old transform act around the transform origin of the new box,
+   * so the position moves by the difference between the two origins.
+   * @param {LayoutNodeProperties} oldProperties
+   * @param {LayoutNodeProperties} newProperties
+   * @return {String}
+   */
+  const getScaledStartTranslate = (oldProperties, newProperties) => {
+    const { a, b, c, d } = new DOMMatrix(/** @type {String} */(oldProperties.transform));
+    // The new origin scaled to the old size, measured from the old origin
+    const scaledOriginX = oldProperties.width / newProperties.width * newProperties.originX - oldProperties.originX;
+    const scaledOriginY = oldProperties.height / newProperties.height * newProperties.originY - oldProperties.originY;
+    const x = oldProperties.x + oldProperties.originX - newProperties.originX + a * scaledOriginX + c * scaledOriginY;
+    const y = oldProperties.y + oldProperties.originY - newProperties.originY + b * scaledOriginX + d * scaledOriginY;
+    return `${x}px ${y}px`;
   };
 
   class LayoutSnapshot {
@@ -9119,7 +10393,7 @@
       const leaveToSplitParams = splitPropertiesFromParams(params.leaveTo);
       const transitionProperties = params.properties;
       /** @type {Number|FunctionValue} */
-      params.duration = setValue(params.duration, 350);
+      params.duration = setValue(params.duration, fromMs(350));
       /** @type {Number|FunctionValue} */
       params.delay = setValue(params.delay, 0);
       /** @type {EasingParam|FunctionValue} */
@@ -9228,7 +10502,8 @@
         this.transformAnimation.cancel();
         this.transformAnimation = null;
       }
-      // Record the old state
+      const useFreshSnapshots = !!(globals.editor && globals.editor.addLayoutTransition);
+      if (useFreshSnapshots) this.oldState = new LayoutSnapshot(this);
       this.oldState.record();
       // Cancel any running timeline
       if (this.timeline) {
@@ -9237,6 +10512,7 @@
       }
       // Restore previously captured inline styles
       this.newState.forEachRootNode(restoreNodeInlineStyles);
+      if (useFreshSnapshots) this.newState = new LayoutSnapshot(this);
       return this;
     }
 
@@ -9245,6 +10521,27 @@
      * @return {Timeline}
      */
     animate(params = {}) {
+      const editor = globals.editor;
+      if (editor && editor.addLayoutTransition) return editor.addLayoutTransition(this, params, 'animate', createLayoutTransitionBuilder(this));
+      const editorTransition = activeLayoutTransition && activeLayoutTransition.oldState.layout === this
+        ? activeLayoutTransition : null;
+      const editorControlled = !!(editorTransition && !isUnd(params.id));
+      const oldState = editorTransition ? editorTransition.oldState : this.oldState;
+      const newState = editorTransition ? editorTransition.newState : this.newState;
+      if (editorTransition && newState.rootNode) {
+        // A rebuild uses the recorded layout, not the temporary styles of its previous frame.
+        if (this.transformAnimation) {
+          this.transformAnimation.cancel();
+          this.transformAnimation = null;
+        }
+        newState.forEachRootNode(restoreNodeInlineStyles);
+        newState.forEachNode(restoreNodeTransform);
+        this.root.classList.remove('is-animated');
+      }
+      /** @type {WAAPIAnimation} */
+      let transformAnimation = null;
+      /** @type {Timeline} */
+      let timeline = null;
       /** @type { LayoutAnimationTimingsParams } */
       const animationTimings = {
         ease: setValue(params.ease, this.params.ease),
@@ -9266,27 +10563,32 @@
           }
         }
       }
+      tlParams.muted = false;
       tlParams.onComplete = () => {
         const ap = /** @type {ScrollObserver} */(params.autoplay);
-        const ed = globals.editor;
-        const isScrollControled = (ap && ap.linked) || (ed && ed.showPanel);
-        if (isScrollControled) {
-          if (onComplete) onComplete(this.timeline);
+        if (ap && ap.linked) {
+          if (onComplete) onComplete(timeline);
           return;
         }
         // Make sure to call .cancel() after restoreNodeInlineStyles(node); otehrwise the commited styles get reverted
-        if (this.transformAnimation) this.transformAnimation.cancel();
+        if (transformAnimation) transformAnimation.cancel();
         newState.forEachRootNode(node => {
           restoreNodeVisualState(node);
           restoreNodeInlineStyles(node);
         });
+        // The record removed the inline transforms to measure, so put back the ones of the new state
         for (let i = 0, l = transformed.length; i < l; i++) {
           const $el = transformed[i];
-          $el.style.transform = newState.getComputedValue($el, 'transform');
+          const inlineTransforms = newState.getNode($el).inlineTransforms;
+          if (inlineTransforms) {
+            $el.style.transform = inlineTransforms;
+          } else {
+            $el.style.removeProperty('transform');
+          }
         }
         if (this.root.classList.contains('is-animated')) {
           this.root.classList.remove('is-animated');
-          if (onComplete) onComplete(this.timeline);
+          if (onComplete) onComplete(timeline);
         }
         // Avoid CSS transitions at the end of the animation by restoring them on the next frame
         requestAnimationFrame(() => {
@@ -9296,18 +10598,23 @@
       };
       tlParams.onPause = () => {
         const ap = /** @type {ScrollObserver} */(params.autoplay);
-        const isScrollControled = ap && ap.linked;
-        if (isScrollControled) {
-          if (onComplete) onComplete(this.timeline);
-          if (onPause) onPause(this.timeline);
+        const isScrollLinked = ap && ap.linked;
+        if (isScrollLinked) {
+          if (onComplete) onComplete(timeline);
+          if (onPause) onPause(timeline);
+          return;
+        }
+        if (editorControlled) {
+          // Report onPause only when is-animated is set, so this branch matches the native one below.
+          if (onPause && this.root.classList.contains('is-animated')) onPause(timeline);
           return;
         }
         if (!this.root.classList.contains('is-animated')) return;
-        if (this.transformAnimation) this.transformAnimation.cancel();
+        if (transformAnimation) transformAnimation.cancel();
         newState.forEachRootNode(restoreNodeVisualState);
         this.root.classList.remove('is-animated');
-        if (onComplete) onComplete(this.timeline);
-        if (onPause) onPause(this.timeline);
+        if (onComplete) onComplete(timeline);
+        if (onPause) onPause(timeline);
       };
       tlParams.composition = false;
 
@@ -9318,8 +10625,6 @@
       const [ enterFromProps, enterFromTimings ] = splitPropertiesFromParams(enterFromParams);
       const [ leaveToProps, leaveToTimings ] = splitPropertiesFromParams(leaveToParams);
 
-      const oldState = this.oldState;
-      const newState = this.newState;
       const animating = this.animating;
       const swapping = this.swapping;
       const entering = this.entering;
@@ -9331,8 +10636,14 @@
       // Mute old state CSS transitions to prevent wrong properties calculation
       oldState.forEachRootNode(muteNodeTransition);
       // Capture the new state before animation
-      newState.record();
-      newState.forEachRootNode(recordNodeInlineStyles);
+      if (!editorTransition || !newState.rootNode) {
+        newState.record();
+        newState.forEachRootNode(recordNodeInlineStyles);
+      }
+      if (editorControlled) {
+        this.oldState = oldState;
+        this.newState = newState;
+      }
 
       const targets = [];
       const animated = [];
@@ -9499,8 +10810,8 @@
 
         // Computes all values up front so we can check for changes and we don't have to re-compute them inside the animation props
         for (let prop in nodeProperties) {
-          nodeProperties[prop] = getFunctionValue(nodeProperties[prop], $el, node.index, node.targets, null, null);
-          oldStateNodeProperties[prop] = getFunctionValue(oldStateNodeProperties[prop], $el, oldStateNode.index, oldStateNode.targets, null, null);
+          nodeProperties[prop] = getFunctionValue(nodeProperties[prop], $el, node.index, node.targets, null);
+          oldStateNodeProperties[prop] = getFunctionValue(oldStateNodeProperties[prop], $el, oldStateNode.index, oldStateNode.targets, null);
         }
 
         // Use a 1px tolerance to detect dimensions changes to prevent width / height animations on barelly visible elements
@@ -9513,7 +10824,9 @@
         // const hiddenStateChanged = (topLevelAdded || newlyRemoved) && wasRemovedBefore !== isRemovedNow;
 
         if (node.isTarget && (!node.measuredIsRemoved && oldStateNode.measuredIsVisible || node.measuredIsRemoved && node.measuredIsVisible)) {
-          if (nodeProperties.transform !== 'none' || oldStateNodeProperties.transform !== 'none') {
+          // A scale changes the size on the compositor. A width and height animation draws the element again on each frame.
+          node.isScaling = node.sizeChanged && node !== rootNode && !node.isEntering && !node.isLeaving && !node.isInlined && canScaleBetween(oldStateNode, node);
+          if (nodeProperties.transform !== 'none' || oldStateNodeProperties.transform !== 'none' || node.isScaling) {
             node.hasTransform = true;
             transformed.push($el);
           }
@@ -9540,6 +10853,8 @@
       });
 
       const timingParams = {
+        // Keep the child animations unmuted so a muted global default does not stop the layout.
+        muted: false,
         delay: (/** @type {HTMLElement} */$el) => newState.getNode($el).delay,
         duration: (/** @type {HTMLElement} */$el) => newState.getNode($el).duration,
         ease: (/** @type {HTMLElement} */$el) => newState.getNode($el).ease,
@@ -9547,9 +10862,9 @@
 
       tlParams.defaults = timingParams;
 
-      this.timeline = createTimeline(tlParams);
+      timeline = this.timeline = createTimeline(tlParams);
 
-      // Imediatly return the timeline if no layout changes detected
+      // Immediately return the timeline if no layout changes detected
       if (!animated.length && !transformed.length && !swapping.length) {
         // Make sure to restore all CSS transition if no animation
         restoreLayoutTransition(this.transitionMuteStore);
@@ -9589,14 +10904,8 @@
               $el.style.top = '0px';
             }
           }
-          // Animate dimensions for all elements (including inlined)
-          $el.style.width = `${oldNodeState.width}px`;
-          $el.style.height = `${oldNodeState.height}px`;
-          // Overrides user defined min and max to prevents width and height clamping
-          $el.style.minWidth = `auto`;
-          $el.style.minHeight = `auto`;
-          $el.style.maxWidth = `none`;
-          $el.style.maxHeight = `none`;
+          // Animate dimensions for all elements (including inlined), a scaling element takes its new size and scales from its old one
+          setElementSize($el, newNode.isScaling ? newNode.properties : oldNodeState);
         }
 
         // Restore the scroll position if the oldState differs from the current state
@@ -9617,11 +10926,11 @@
           const animatedProps = {
             composition: 'none',
           };
-          if (oldNodeState.width !== newNodeState.width) {
+          if (!newNode.isScaling && oldNodeState.width !== newNodeState.width) {
             animatedProps.width = [oldNodeState.width, newNodeState.width];
             nodeHasChanged = true;
           }
-          if (oldNodeState.height !== newNodeState.height) {
+          if (!newNode.isScaling && oldNodeState.height !== newNodeState.height) {
             animatedProps.height = [oldNodeState.height, newNodeState.height];
             nodeHasChanged = true;
           }
@@ -9652,13 +10961,7 @@
           const $el = swapping[i];
           const oldNode = oldState.getNode($el);
           const oldNodeProps = oldNode.properties;
-          $el.style.width = `${oldNodeProps.width}px`;
-          $el.style.height = `${oldNodeProps.height}px`;
-          // Overrides user defined min and max to prevents width and height clamping
-          $el.style.minWidth = `auto`;
-          $el.style.minHeight = `auto`;
-          $el.style.maxWidth = `none`;
-          $el.style.maxHeight = `none`;
+          setElementSize($el, oldNodeProps);
           // We don't animate the position of inlined elements
           if (!oldNode.isInlined) {
             $el.style.translate = `${oldNodeProps.x}px ${oldNodeProps.y}px`;
@@ -9675,13 +10978,7 @@
           const newNode = newState.getNode($el);
           const newNodeProps = newNode.properties;
           this.timeline.call(() => {
-            $el.style.width = `${newNodeProps.width}px`;
-            $el.style.height = `${newNodeProps.height}px`;
-            // Overrides user defined min and max to prevents width and height clamping
-            $el.style.minWidth = `auto`;
-            $el.style.minHeight = `auto`;
-            $el.style.maxWidth = `none`;
-            $el.style.maxHeight = `none`;
+            setElementSize($el, newNodeProps);
             // Don't set translate for inlined elements (to avoid text reflow)
             if (!newNode.isInlined) {
               $el.style.translate = `${newNodeProps.x}px ${newNodeProps.y}px`;
@@ -9720,17 +11017,20 @@
         for (let i = 0; i < transformedLength; i++) {
           const $el = transformed[i];
           const node = newState.getNode($el);
+          const oldProperties = oldState.getNode($el).properties;
+          if (node.isScaling) {
+            $el.style.translate = getScaledStartTranslate(oldProperties, node.properties);
           // Don't set translate for inlined elements (to avoid text reflow)
-          if (!node.isInlined) {
-            $el.style.translate = `${oldState.getComputedValue($el, 'x')}px ${oldState.getComputedValue($el, 'y')}px`;
+          } else if (!node.isInlined) {
+            $el.style.translate = `${oldProperties.x}px ${oldProperties.y}px`;
           }
-          $el.style.transform = oldState.getComputedValue($el, 'transform');
+          $el.style.transform = node.isScaling ? getScaledStartTransform(oldProperties, node.properties) : oldProperties.transform;
           if (animatedSwap.includes($el)) {
-            node.ease = getFunctionValue(swapAtParams.ease, $el, node.index, node.targets, null, null);
-            node.duration = getFunctionValue(swapAtParams.duration, $el, node.index, node.targets, null, null);
+            node.ease = getFunctionValue(swapAtParams.ease, $el, node.index, node.targets, null);
+            node.duration = getFunctionValue(swapAtParams.duration, $el, node.index, node.targets, null);
           }
         }
-        this.transformAnimation = waapi.animate(transformed, {
+        transformAnimation = this.transformAnimation = waapi.animate(transformed, {
           translate: (/** @type {HTMLElement} */$el) => {
             const node = newState.getNode($el);
             // Don't animate translate for inlined elements (to avoid text reflow)
@@ -9739,16 +11039,17 @@
           },
           transform: (/** @type {HTMLElement} */$el) => {
             const newValue = newState.getComputedValue($el, 'transform');
-            if (!animatedSwap.includes($el)) return newValue;
             const oldValue = oldState.getComputedValue($el, 'transform');
             const node = newState.getNode($el);
-            return [oldValue, getFunctionValue(swapAtProps.transform, $el, node.index, node.targets, null, null), newValue]
+            if (node.isScaling) return [getScaledStartTransform(oldState.getNode($el).properties, node.properties), getScaledTransform(/** @type {String} */(newValue), 1, 1)];
+            if (!animatedSwap.includes($el)) return [oldValue, newValue];
+            return [oldValue, getFunctionValue(swapAtProps.transform, $el, node.index, node.targets, null), newValue]
           },
           autoplay: false,
           // persist: true,
           ...timingParams,
         });
-        this.timeline.sync(this.transformAnimation, 0);
+        this.timeline.sync(transformAnimation, 0);
       }
 
       return this.timeline.init();
@@ -9762,6 +11063,8 @@
     update(callback, params = {}) {
       this.record();
       callback(this);
+      const editor = globals.editor;
+      if (editor && editor.addLayoutTransition) return editor.addLayoutTransition(this, params, 'update', createLayoutTransitionBuilder(this));
       return this.animate(params);
     }
   }
@@ -9771,13 +11074,14 @@
    * @param {AutoLayoutParams} [params]
    * @return {AutoLayout}
    */
-  const createLayout = (root, params) => new AutoLayout(root, params);
+  const createLayout = (root, params) => {
+    const editor = globals.editor;
+    return editor && editor.addLayout ? editor.addLayout(root, params) : new AutoLayout(root, params);
+  };
 
   // Chain-able utilities
 
   const numberUtils = numberImports; // Needed to keep the import when bundling
-
-  const chainables = {};
 
   /**
    * @callback UtilityFunction
@@ -9812,15 +11116,10 @@
 
   /**
    * @param {UtilityFunction} fn
-   * @param {String} name
    * @param {Number} [right]
    * @return {function(...(Number|String)): UtilityFunction}
    */
-  const makeChainable = (name, fn, right = 0) => {
-    const chained = (...args) => (args.length < fn.length ? chain(curry(fn, right)) : fn)(...args);
-    if (!chainables[name]) chainables[name] = chained;
-    return chained;
-  };
+  const makeChainable = (fn, right = 0) => (...args) => (args.length < fn.length ? chain(curry(fn, right)) : fn)(...args);
 
   /**
    * @typedef {Object} ChainablesMap
@@ -9855,7 +11154,7 @@
    * @param {Number} decimalLength - Number of decimal places
    * @return {ChainableUtil}
    */
-  const roundPad = /** @type {typeof numberUtils.roundPad & ChainedRoundPad} */(makeChainable('roundPad', numberUtils.roundPad));
+  const roundPad = /** @type {typeof numberUtils.roundPad & ChainedRoundPad} */(makeChainable(numberUtils.roundPad));
 
   /**
    * @callback ChainedPadStart
@@ -9863,7 +11162,7 @@
    * @param {String} padString - String to pad with
    * @return {ChainableUtil}
    */
-  const padStart = /** @type {typeof numberUtils.padStart & ChainedPadStart} */(makeChainable('padStart', numberUtils.padStart));
+  const padStart = /** @type {typeof numberUtils.padStart & ChainedPadStart} */(makeChainable(numberUtils.padStart));
 
   /**
    * @callback ChainedPadEnd
@@ -9871,7 +11170,7 @@
    * @param {String} padString - String to pad with
    * @return {ChainableUtil}
    */
-  const padEnd = /** @type {typeof numberUtils.padEnd & ChainedPadEnd} */(makeChainable('padEnd', numberUtils.padEnd));
+  const padEnd = /** @type {typeof numberUtils.padEnd & ChainedPadEnd} */(makeChainable(numberUtils.padEnd));
 
   /**
    * @callback ChainedWrap
@@ -9879,7 +11178,7 @@
    * @param {Number} max - Maximum boundary
    * @return {ChainableUtil}
    */
-  const wrap = /** @type {typeof numberUtils.wrap & ChainedWrap} */(makeChainable('wrap', numberUtils.wrap));
+  const wrap = /** @type {typeof numberUtils.wrap & ChainedWrap} */(makeChainable(numberUtils.wrap));
 
   /**
    * @callback ChainedMapRange
@@ -9889,26 +11188,26 @@
    * @param {Number} outHigh - Output range maximum
    * @return {ChainableUtil}
    */
-  const mapRange = /** @type {typeof numberUtils.mapRange & ChainedMapRange} */(makeChainable('mapRange', numberUtils.mapRange));
+  const mapRange = /** @type {typeof numberUtils.mapRange & ChainedMapRange} */(makeChainable(numberUtils.mapRange));
 
   /**
    * @callback ChainedDegToRad
    * @return {ChainableUtil}
    */
-  const degToRad = /** @type {typeof numberUtils.degToRad & ChainedDegToRad} */(makeChainable('degToRad', numberUtils.degToRad));
+  const degToRad = /** @type {typeof numberUtils.degToRad & ChainedDegToRad} */(makeChainable(numberUtils.degToRad));
 
   /**
    * @callback ChainedRadToDeg
    * @return {ChainableUtil}
    */
-  const radToDeg = /** @type {typeof numberUtils.radToDeg & ChainedRadToDeg} */(makeChainable('radToDeg', numberUtils.radToDeg));
+  const radToDeg = /** @type {typeof numberUtils.radToDeg & ChainedRadToDeg} */(makeChainable(numberUtils.radToDeg));
 
   /**
    * @callback ChainedSnap
    * @param {Number|Array<Number>} increment - Step size or array of snap points
    * @return {ChainableUtil}
    */
-  const snap = /** @type {typeof numberUtils.snap & ChainedSnap} */(makeChainable('snap', numberUtils.snap));
+  const snap = /** @type {typeof numberUtils.snap & ChainedSnap} */(makeChainable(numberUtils.snap));
 
   /**
    * @callback ChainedClamp
@@ -9916,14 +11215,14 @@
    * @param {Number} max - Maximum boundary
    * @return {ChainableUtil}
    */
-  const clamp = /** @type {typeof numberUtils.clamp & ChainedClamp} */(makeChainable('clamp', numberUtils.clamp));
+  const clamp = /** @type {typeof numberUtils.clamp & ChainedClamp} */(makeChainable(numberUtils.clamp));
 
   /**
    * @callback ChainedRound
    * @param {Number} decimalLength - Number of decimal places
    * @return {ChainableUtil}
    */
-  const round = /** @type {typeof numberUtils.round & ChainedRound} */(makeChainable('round', numberUtils.round));
+  const round = /** @type {typeof numberUtils.round & ChainedRound} */(makeChainable(numberUtils.round));
 
   /**
    * @callback ChainedLerp
@@ -9931,81 +11230,19 @@
    * @param {Number} end - Ending value
    * @return {ChainableUtil}
    */
-  const lerp = /** @type {typeof numberUtils.lerp & ChainedLerp} */(makeChainable('lerp', numberUtils.lerp, 1));
+  const lerp = /** @type {typeof numberUtils.lerp & ChainedLerp} */(makeChainable(numberUtils.lerp, 1));
 
   /**
    * @callback ChainedDamp
    * @param {Number} start - Starting value
    * @param {Number} end - Target value
-   * @param {Number} deltaTime - Delta time in ms
+   * @param {Number} deltaTime - Delta time in the time unit of engine.timeUnit
    * @return {ChainableUtil}
    */
-  const damp = /** @type {typeof numberUtils.damp & ChainedDamp} */(makeChainable('damp', numberUtils.damp, 1));
+  const damp = /** @type {typeof numberUtils.damp & ChainedDamp} */(makeChainable((/** @type {Number} */start, /** @type {Number} */end, /** @type {Number} */deltaTime, /** @type {Number} */factor) => numberUtils.damp(start, end, toMs(deltaTime), factor), 1));
 
-  /**
-   * Generate a random number between optional min and max (inclusive) and decimal precision
-   *
-   * @callback RandomNumberGenerator
-   * @param    {Number} [min=0] - The minimum value (inclusive)
-   * @param    {Number} [max=1] - The maximum value (inclusive)
-   * @param    {Number} [decimalLength=0] - Number of decimal places to round to
-   * @return   {Number} A random number between min and max
-   */
-
-  /**
-   * Generates a random number between min and max (inclusive) with optional decimal precision
-   *
-   * @type {RandomNumberGenerator}
-   */
-  const random = (min = 0, max = 1, decimalLength = 0) => {
-    const m = 10 ** decimalLength;
-    return Math.floor((Math.random() * (max - min + (1 / m)) + min) * m) / m;
-  };
-
-  let _seed = 0;
-
-  /**
-   * Creates a seeded pseudorandom number generator function
-   *
-   * @param  {Number} [seed] - The seed value for the random number generator
-   * @param  {Number} [seededMin=0] - The minimum default value (inclusive) of the returned function
-   * @param  {Number} [seededMax=1] - The maximum default value (inclusive) of the returned function
-   * @param  {Number} [seededDecimalLength=0] - Default number of decimal places to round to of the returned function
-   * @return {RandomNumberGenerator} A function to generate a random number between optional min and max (inclusive) and decimal precision
-   */
-  const createSeededRandom = (seed, seededMin = 0, seededMax = 1, seededDecimalLength = 0) => {
-    let t = seed === undefined ? _seed++ : seed;
-    return (min = seededMin, max = seededMax, decimalLength = seededDecimalLength) => {
-      t += 0x6D2B79F5;
-      t = Math.imul(t ^ t >>> 15, t | 1);
-      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
-      const m = 10 ** decimalLength;
-      return Math.floor(((((t ^ t >>> 14) >>> 0) / 4294967296) * (max - min + (1 / m)) + min) * m) / m;
-    }
-  };
-
-  /**
-   * Picks a random element from an array or a string
-   *
-   * @template T
-   * @param    {String|Array<T>} items - The array or string to pick from
-   * @return   {String|T} A random element from the array or character from the string
-   */
-  const randomPick = items => items[random(0, items.length - 1)];
-
-  /**
-   * Shuffles an array in-place using the Fisher-Yates algorithm
-   * Adapted from https://bost.ocks.org/mike/shuffle/
-   *
-   * @param  {Array} items - The array to shuffle (will be modified in-place)
-   * @param  {RandomNumberGenerator} [rnd] - Optional RNG matching the random() signature (defaults to random)
-   * @return {Array} The same array reference, now shuffled
-   */
-  const shuffle = (items, rnd = random) => {
-    let m = items.length, t, i;
-    while (m) { i = rnd(0, --m); t = items[m]; items[m] = items[i]; items[i] = t; }
-    return items;
-  };
+  // List the chainables in a literal after the exports, a write per export kept them in every bundle that imports animejs.
+  const chainables = { roundPad, padStart, padEnd, wrap, mapRange, degToRad, radToDeg, snap, clamp, round, lerp, damp };
 
   
 
@@ -10044,10 +11281,11 @@
    * @param {StaggerParams} [params] The stagger parameters
    * @return {StaggerFunction<Number|String>}
    */
-  const stagger = (val, params = {}) => {
+  const staggerFactory = (val, params = {}) => {
     let values = [];
     let maxValue = 0;
     let cachedOffset;
+    let timelineOffset;
     let jitterSamples = null;
     const from = params.from;
     const reversed = params.reversed;
@@ -10069,7 +11307,7 @@
     const val1 = isRange ? parseNumber(val[0]) : parseNumber(val);
     const val2 = isRange ? parseNumber(val[1]) : 0;
     const unitMatch = unitsExecRgx.exec((isRange ? val[1] : val) + emptyString);
-    const start = params.start || 0 + (isRange ? val1 : 0);
+    const start = params.start || 0;
     const seed = params.seed;
     const hasSeed = !isUnd(seed) && seed !== false;
     const rng = hasSeed ? createSeededRandom(seed === true ? 0 : /** @type {Number} */(seed)) : random;
@@ -10083,9 +11321,9 @@
       const [ registeredTarget ] = registerTargets(target);
       const total = isUnd(customTotal) ? t.length : customTotal;
       const customIndex = !isUnd(useProp) ? isFnc(useProp) ? useProp(registeredTarget, i, total) : getOriginalAnimatableValue(registeredTarget, useProp) : false;
-      const customIdx = isNum(customIndex) || isStr(customIndex) && isNum(+customIndex) ? +customIndex : i;
-      // Fall back to the natural index when the resolved value lands outside [0, total) so values[staggerIndex] never reads undefined.
-      const staggerIndex = customIdx >= 0 && customIdx < total ? customIdx : i;
+      const resolvedIndex = isNum(customIndex) || isStr(customIndex) && isNum(+customIndex) ? +customIndex : i;
+      // Fall back to i when resolvedIndex is outside total so values never reads undefined.
+      const staggerIndex = resolvedIndex >= 0 && resolvedIndex < total ? resolvedIndex : i;
       if (fromCenter) fromIndex = (total - 1) / 2;
       if (fromLast) fromIndex = total - 1;
       if (!values.length) {
@@ -10145,7 +11383,7 @@
             if (fromArr) {
               fX = minPosX + from[0] * (maxPosX - minPosX);
               fY = minPosY + from[1] * (maxPosY - minPosY);
-              fZ = has3D ? minPosZ + (from.length >= 3 ? from[2] : 0.5) * (maxPosZ - minPosZ) : 0;
+              fZ = has3D ? minPosZ + (from.length >= 3 ? from[2] : .5) * (maxPosZ - minPosZ) : 0;
             } else if (fromCenter) {
               fX = (minPosX + maxPosX) / 2;
               fY = (minPosY + maxPosY) / 2;
@@ -10189,29 +11427,29 @@
             if (!grid) {
               values.push(abs(fromIndex - index));
             } else {
-              const dims = grid.length;
-              const wh = grid[0] * grid[1];
+              const is3D = grid.length === 3;
+              const layerSize = grid[0] * grid[1];
               let fromX, fromY, fromZ;
               if (fromArr) {
                 fromX = from[0] * (grid[0] - 1);
                 fromY = from[1] * (grid[1] - 1);
-                fromZ = dims === 3 ? (from.length >= 3 ? from[2] : 0.5) * (grid[2] - 1) : 0;
+                fromZ = is3D ? (from.length >= 3 ? from[2] : .5) * (grid[2] - 1) : 0;
               } else if (fromCenter) {
                 fromX = (grid[0] - 1) / 2;
                 fromY = (grid[1] - 1) / 2;
-                fromZ = dims === 3 ? (grid[2] - 1) / 2 : 0;
+                fromZ = is3D ? (grid[2] - 1) / 2 : 0;
               } else {
                 fromX = fromIndex % grid[0];
                 fromY = floor(fromIndex / grid[0]) % grid[1];
-                fromZ = dims === 3 ? floor(fromIndex / wh) : 0;
+                fromZ = is3D ? floor(fromIndex / layerSize) : 0;
               }
               const toX = index % grid[0];
               const toY = floor(index / grid[0]) % grid[1];
-              const toZ = dims === 3 ? floor(index / wh) : 0;
+              const toZ = is3D ? floor(index / layerSize) : 0;
               const distanceX = fromX - toX;
               const distanceY = fromY - toY;
               const distanceZ = fromZ - toZ;
-              let value = sqrt(distanceX * distanceX + distanceY * distanceY + (dims === 3 ? distanceZ * distanceZ : 0));
+              let value = sqrt(distanceX * distanceX + distanceY * distanceY + (is3D ? distanceZ * distanceZ : 0));
               if (axis === 'x') value = -distanceX;
               if (axis === 'y') value = -distanceY;
               if (axis === 'z') value = -distanceZ;
@@ -10237,20 +11475,32 @@
       }
       const spacing = isRange ? (val2 - val1) / maxValue : val1;
       if (isUnd(cachedOffset)) {
-        cachedOffset = tl ? parseTimelinePosition(tl, isUnd(params.start) ? tl.iterationDuration : start) : /** @type {Number} */(start);
+        // Add the timeline position after the rounding, so a stagger after the end of a timeline starts at that end.
+        const fromTimeline = tl && !isNum(params.start);
+        timelineOffset = fromTimeline ? parseTimelinePosition(tl, params.start) : 0;
+        cachedOffset = fromTimeline ? 0 : /** @type {Number} */(start);
+        // A range adds its first value to the start, a missing start included.
+        if (isRange) cachedOffset += val1;
       }
       /** @type {String|Number} */
       let output = cachedOffset + ((spacing * round$1(values[staggerIndex], 2)) || 0);
       if (hasJitter) {
         const progress = maxValue ? values[staggerIndex] / maxValue : 0;
-        const mag = jitterStart + (jitterEnd - jitterStart) * progress;
-        output = /** @type {Number} */(output) + jitterSamples[staggerIndex] * mag;
+        const jitterMagnitude = jitterStart + (jitterEnd - jitterStart) * progress;
+        output = /** @type {Number} */(output) + jitterSamples[staggerIndex] * jitterMagnitude;
       }
+      // Round to 7 decimals, so .02 plus 2 times .05 gives .12 and not 0.12000000000000001.
+      output = round$1(/** @type {Number} */(output), 7);
+      // Add in ms, so .02 s plus .1 s gives 120 ms like 20 ms plus 100 ms.
+      if (timelineOffset) output = fromMs(timelineOffset + toMs(output));
       if (params.modifier) output = params.modifier(/** @type {Number} */(output));
       if (unitMatch) output = `${output}${unitMatch[2]}`;
       return output;
     }
   };
+
+  /** Creates a stagger function that distributes a value across the targets of an animation. */
+  const stagger = /** @type {typeof staggerFactory} */(makeTweakable('Stagger', 'stagger', staggerFactory));
 
   var index$2 = /*#__PURE__*/Object.freeze({
     __proto__: null,
@@ -10268,6 +11518,7 @@
     mapRange: mapRange,
     padEnd: padEnd,
     padStart: padStart,
+    parseColor: convertColorStringValuesToRgbaArray,
     radToDeg: radToDeg,
     random: random,
     randomPick: randomPick,
@@ -10301,28 +11552,30 @@
   // Motion path animation
 
   /**
-   * @param {SVGGeometryElement} $path
    * @param {Number} totalLength
    * @param {Number} progress
    * @param {Number} lookup
    * @param {Boolean} shouldClamp
-   * @return {DOMPoint}
+   * @return {Number}
    */
-  const getPathPoint = ($path, totalLength, progress, lookup, shouldClamp) => {
+  const getLengthOnPath = (totalLength, progress, lookup, shouldClamp) => {
     const point = progress + lookup;
-    const pointOnPath = shouldClamp
+    return shouldClamp
       ? Math.max(0, Math.min(point, totalLength)) // Clamp between 0 and totalLength
       : (point % totalLength + totalLength) % totalLength; // Wrap around
-    return $path.getPointAtLength(pointOnPath);
   };
 
   /**
    * @param {SVGGeometryElement} $path
    * @param {String} pathProperty
-   * @param {Number} [offset=0]
+   * @param {Number} offset
+   * @param {{
+   *   length: Number,
+   *   point: DOMPoint,
+   * }} xLookup
    * @return {FunctionValue}
    */
-  const getPathProgess = ($path, pathProperty, offset = 0) => {
+  const getPathProgress = ($path, pathProperty, offset, xLookup) => {
     return $el => {
       const totalLength = +($path.getTotalLength());
       const inSvg = $el[isSvgSymbol];
@@ -10337,11 +11590,17 @@
           const offsetLength = offset * totalLength;
           const newProgress = progress + offsetLength;
           if (pathProperty === 'a') {
-            const p0 = getPathPoint($path, totalLength, newProgress, -1, shouldClamp);
-            const p1 = getPathPoint($path, totalLength, newProgress, 1, shouldClamp);
+            const p0 = $path.getPointAtLength(getLengthOnPath(totalLength, newProgress, -1, shouldClamp));
+            const p1 = $path.getPointAtLength(getLengthOnPath(totalLength, newProgress, 1, shouldClamp));
             return atan2(p1.y - p0.y, p1.x - p0.x) * 180 / PI;
           } else {
-            const p = getPathPoint($path, totalLength, newProgress, 0, shouldClamp);
+            const length = getLengthOnPath(totalLength, newProgress, 0, shouldClamp);
+            // Read the point of x on each call so a path that changes is followed, y shares it at the same length.
+            if (pathProperty === 'x') {
+              xLookup.length = length;
+              xLookup.point = $path.getPointAtLength(length);
+            }
+            const p = length === xLookup.length ? xLookup.point : $path.getPointAtLength(length);
             return pathProperty === 'x' ?
               inSvg || !ctm ? p.x : p.x * ctm.a + p.y * ctm.c + ctm.e :
               inSvg || !ctm ? p.y : p.x * ctm.b + p.y * ctm.d + ctm.f
@@ -10358,10 +11617,11 @@
   const createMotionPath = (path, offset = 0) => {
     const $path = getPath(path);
     if (!$path) return;
+    const xLookup = { length: NaN, point: /** @type {DOMPoint} */(null) };
     return {
-      translateX: getPathProgess($path, 'x', offset),
-      translateY: getPathProgess($path, 'y', offset),
-      rotate: getPathProgess($path, 'a', offset),
+      translateX: getPathProgress($path, 'x', offset, xLookup),
+      translateY: getPathProgress($path, 'y', offset, xLookup),
+      rotate: getPathProgress($path, 'a', offset, xLookup),
     }
   };
 
@@ -10919,6 +12179,8 @@
         y = top;
       }
       if (canSplitLines) {
+        // A <br> without a layout box does not break its line, so the spaces next to it stay
+        $el.querySelectorAll('br').forEach($br => $br.getClientRects().length || $br.remove());
         const linesFragment = doc.createDocumentFragment();
         const parents = new Set();
         const clones = [];
@@ -11002,7 +12264,7 @@
    * @property {Number} from
    * @property {Number} to
    * @property {Number} duration
-   * @property {Number} delay
+   * @property {Number} [delay]
    * @property {String} ease
    * @property {(v: Number) => String} modifier
    */
@@ -11063,8 +12325,8 @@
     const seed = params.seed || 0;
     const override = params.override !== undefined ? params.override : true;
     const revealRate = params.revealRate || 60;
-    const interval = 1000 * globals.timeScale / revealRate;
-    const settleDuration = params.settleDuration || 300 * globals.timeScale;
+    const interval = 1000 / revealRate;
+    const settleDuration = toMs(params.settleDuration) || 300;
     const settleRate = params.settleRate || 30;
     const durationParam = params.duration;
     const revealDelayParam = params.revealDelay;
@@ -11075,9 +12337,9 @@
       const rawChars = typeof charsParam === 'function' ? charsParam(target, index, targets) : (charsParam || 'a-zA-Z0-9!%#_');
       const characters = expandCharRanges(charSets[rawChars] || rawChars);
       const totalChars = characters.length - 1;
-      const duration = typeof durationParam === 'function' ? durationParam(target, index, targets) : durationParam;
-      const revealDelay = typeof revealDelayParam === 'function' ? revealDelayParam(target, index, targets) : (revealDelayParam || 0);
-      const delay = typeof delayParam === 'function' ? delayParam(target, index, targets) : (delayParam || 0);
+      const duration = toMs(typeof durationParam === 'function' ? durationParam(target, index, targets) : durationParam);
+      const revealDelay = toMs(typeof revealDelayParam === 'function' ? revealDelayParam(target, index, targets) : (revealDelayParam || 0));
+      const delay = typeof delayParam === 'function' ? delayParam(target, index, targets) : delayParam;
       const rng = seed ? createSeededRandom(seed) : createSeededRandom();
       if (!originalTexts.has(target)) originalTexts.set(target, target.textContent);
       const startingText = prevTween ? prevTween._value : target.textContent;
@@ -11098,7 +12360,7 @@
       const animLength = override === '' ? endLength : Math.max(startLength, endLength);
       // Compute total duration from interval spacing and settle time, or use the explicit duration
       const animDuration = duration > 0 ? duration : (animLength - 1) * interval + settleDuration;
-      const computedDuration = round$1((animDuration + revealDelay) / globals.timeScale, 0) * globals.timeScale;
+      const computedDuration = round$1(animDuration + revealDelay, 0);
       const revealDelayRatio = revealDelay > 0 ? round$1(revealDelay / computedDuration, 12) : 0;
       // Auto-resolve reveal direction: shrinking text reveals from right, growing from left
       const resolvedFrom = fromParam === undefined || fromParam === 'auto' ? (endLength < startLength ? 'right' : 'left') : fromParam;
@@ -11130,7 +12392,7 @@
       const settleSpacing = round$1((1 - settleRatio) / animLength, 12);
       const cursorZone = cursorLen * settleSpacing;
       // stepRatio controls how often scramble characters refresh (based on settleRate)
-      const stepRatio = round$1(1000 * globals.timeScale / (settleRate * computedDuration), 12);
+      const stepRatio = round$1(1000 / (settleRate * computedDuration), 12);
       // Pre-compute per-character start and settle times
       const charStarts = new Float32Array(animLength);
       const charEnds = new Float32Array(animLength);
@@ -11193,7 +12455,7 @@
       return {
         from: 0,
         to: 1,
-        duration: computedDuration,
+        duration: fromMs(computedDuration),
         delay: delay,
         ease: 'linear',
         modifier: (v) => {
@@ -11308,9 +12570,11 @@
   exports.onScroll = onScroll;
   exports.padEnd = padEnd;
   exports.padStart = padStart;
+  exports.parseColor = convertColorStringValuesToRgbaArray;
   exports.radToDeg = radToDeg;
   exports.random = random;
   exports.randomPick = randomPick;
+  exports.refreshTweens = refreshTweens;
   exports.remove = remove;
   exports.removeChild = removeChild;
   exports.round = round;
@@ -11325,10 +12589,12 @@
   exports.spring = spring;
   exports.stagger = stagger;
   exports.steps = steps;
+  exports.stretchAnimation = stretchAnimation;
   exports.svg = index$1;
   exports.sync = sync;
   exports.text = index;
   exports.utils = index$2;
+  exports.version = version;
   exports.waapi = waapi;
   exports.wrap = wrap;
 

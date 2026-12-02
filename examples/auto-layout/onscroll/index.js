@@ -1,4 +1,4 @@
-import { createLayout, $, stagger, random, onScroll } from '../../../dist/modules/index.js';
+import { createLayout, $, stagger, random, onScroll } from 'animejs';
 
 const keywordSet = /^(const|let|var|function|return|if|else|for|while|new|this|true|false|null|undefined|async|await|import|export|from|class|extends)$/;
 const tokenRegex = /(['"`])(?:\\.|[^\\])*?\1|[a-zA-Z_$][a-zA-Z0-9_$]*|\s+|[^a-zA-Z_$'"`\s]+/g;
@@ -35,6 +35,7 @@ function highlightCode(el) {
 $('code').forEach(highlightCode);
 
 const layout = createLayout('.container', {
+  id: 'Scroll code layout',
   duration: 1000,
   ease: 'inOutExpo',
   enterFrom: {
@@ -57,7 +58,9 @@ layout.record()
 layout.root.classList.toggle('show-animejs')
 
 layout.animate({
+  id: 'Scroll code reveal',
   autoplay: onScroll({
+    id: 'Scroll code trigger',
     debug: true,
     sync: true,
     enter: 'top top',

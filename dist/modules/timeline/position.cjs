@@ -1,6 +1,6 @@
 /**
  * Anime.js - timeline - CJS
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -14,6 +14,7 @@ var values = require('../core/values.cjs');
 /**
  * @import {
  *   Tickable,
+ *   Renderable,
  *   TimelinePosition,
  * } from '../types/index.js'
 */
@@ -25,6 +26,24 @@ var values = require('../core/values.cjs');
 */
 
 /**
+ * @param {Timeline} timeline
+ * @param {Number} [duration]
+ */
+const updateTimelineDuration = (timeline, duration) => {
+  if (helpers.isUnd(duration)) {
+    duration = 0;
+    for (let child = /** @type {Renderable} */(timeline._head); child; child = child._next) {
+      const end = child._offset + child._delay + child._duration;
+      if (end > duration) duration = end;
+    }
+  }
+  // Keep a duration below the rounding precision, a timeline stretched to 0 keeps a duration to divide by.
+  timeline._iterationDuration = duration = helpers.roundTime(duration);
+  timeline._duration = helpers.getTotalDuration(duration, timeline._loopDelay, timeline.iterationCount);
+  if (timeline.parent) updateTimelineDuration(timeline.parent);
+};
+
+/**
  * Timeline's children offsets positions parser
  * @param  {Timeline} timeline
  * @param  {String} timePosition
@@ -32,10 +51,9 @@ var values = require('../core/values.cjs');
  */
 const getPrevChildOffset = (timeline, timePosition) => {
   if (helpers.stringStartsWith(timePosition, '<')) {
-    const goToPrevAnimationOffset = timePosition[1] === '<';
     const prevAnimation = /** @type {Tickable} */(timeline._tail);
-    const prevOffset = prevAnimation ? prevAnimation._offset + prevAnimation._delay : 0;
-    return goToPrevAnimationOffset ? prevOffset : prevOffset + prevAnimation.duration;
+    // Start at 0 without a previous child, so '<' reads no duration of a missing child.
+    return prevAnimation ? helpers.round(prevAnimation._offset + prevAnimation._delay + (timePosition[1] === '<' ? 0 : prevAnimation._duration), 7) : 0;
   }
 };
 
@@ -45,28 +63,21 @@ const getPrevChildOffset = (timeline, timePosition) => {
  * @return {Number}
  */
 const parseTimelinePosition = (timeline, timePosition) => {
-  let tlDuration = timeline.iterationDuration;
+  let tlDuration = timeline._iterationDuration;
   if (tlDuration === consts.minValue) tlDuration = 0;
   if (helpers.isUnd(timePosition)) return tlDuration;
-  if (helpers.isNum(+timePosition)) return +timePosition;
+  if (helpers.isNum(+timePosition)) return helpers.toMs(+timePosition);
   const timePosStr = /** @type {String} */(timePosition);
-  const tlLabels = timeline ? timeline.labels : null;
-  const hasLabels = !helpers.isNil(tlLabels);
   const prevOffset = getPrevChildOffset(timeline, timePosStr);
-  const hasSibling = !helpers.isUnd(prevOffset);
   const matchedRelativeOperator = consts.relativeValuesExecRgx.exec(timePosStr);
-  if (matchedRelativeOperator) {
-    const fullOperator = matchedRelativeOperator[0];
-    const split = timePosStr.split(fullOperator);
-    const labelOffset = hasLabels && split[0] ? tlLabels[split[0]] : tlDuration;
-    const parsedOffset = hasSibling ? prevOffset : hasLabels ? labelOffset : tlDuration;
-    const parsedNumericalOffset = +split[1];
-    return values.getRelativeValue(parsedOffset, parsedNumericalOffset, fullOperator[0]);
-  } else {
-    return hasSibling ? prevOffset :
-           hasLabels ? !helpers.isUnd(tlLabels[timePosStr]) ? tlLabels[timePosStr] :
-           tlDuration : tlDuration;
-  }
+  const split = matchedRelativeOperator ? timePosStr.split(matchedRelativeOperator[0]) : [timePosStr];
+  const label = split[0] ? timeline.labels[split[0]] : undefined;
+  const offset = !helpers.isUnd(prevOffset) ? prevOffset : helpers.isUnd(label) ? tlDuration : helpers.toMs(label);
+  if (!matchedRelativeOperator) return offset;
+  const operator = matchedRelativeOperator[0][0];
+  // Convert a time operand to ms, a multiplier has no unit.
+  return helpers.round(values.getRelativeValue(offset, operator === '*' ? +split[1] : helpers.toMs(+split[1]), operator), 7);
 };
 
 exports.parseTimelinePosition = parseTimelinePosition;
+exports.updateTimelineDuration = updateTimelineDuration;

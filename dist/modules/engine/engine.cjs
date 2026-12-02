@@ -1,6 +1,6 @@
 /**
  * Anime.js - engine - CJS
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -26,8 +26,9 @@ var additive = require('../animation/additive.cjs');
  * } from '../types/index.js'
 */
 
-const engineTickMethod = /*#__PURE__*/ (() => consts.isBrowser ? requestAnimationFrame : setImmediate)();
-const engineCancelMethod = /*#__PURE__*/ (() => consts.isBrowser ? cancelAnimationFrame : clearImmediate)();
+/** @type {(callback: (timestamp?: Number) => void, delay?: Number) => Number|NodeJS.Timeout} */
+const engineTickMethod = /*#__PURE__*/ (() => consts.isBrowser ? requestAnimationFrame : setTimeout)();
+const engineCancelMethod = /*#__PURE__*/ (() => consts.isBrowser ? cancelAnimationFrame : clearTimeout)();
 
 class Engine extends clock.Clock {
 
@@ -38,28 +39,38 @@ class Engine extends clock.Clock {
     this.pauseOnDocumentHidden = true;
     /** @type {DefaultsParams} */
     this.defaults = globals.defaults;
-    // this.paused = isBrowser && doc.hidden ? true  : false;
-    this.paused = true;
-    /** @type {Number|NodeJS.Immediate} */
+    this.paused = false;
+    /** @type {Number|NodeJS.Timeout} */
     this.reqId = 0;
+    /** @type {Number} */
+    this._lastTime = initTime;
+    /** @type {Number} */
+    this._lastStartTime = initTime;
+    /** @type {Boolean} */
+    this._ticking = false;
   }
 
-  update() {
-    const time = this._currentTime = helpers.now();
-    if (this.requestTick(time)) {
-      this.computeDeltaTime(time);
-      const engineSpeed = this._speed;
+  /** @param {Number} [time] A timestamp of the performance.now() clock, like the one of requestAnimationFrame */
+  update(time = helpers.now()) {
+    const period = time - this._currentTime;
+    this._currentTime = time;
+    if (this.requestTick(time, period)) {
+      // Hold the timers that started from the host clock after the timestamp of this frame, so the frame does not move them back.
+      if (time < this._lastStartTime) holdLateTimers(time);
+      const engineDeltaTime = this._deltaTime = time - this._lastTime;
+      this._lastTime = time;
       const engineFps = this._fps;
+      this._ticking = true;
       let activeTickable = /** @type {Tickable} */(this._head);
       while (activeTickable) {
         const nextTickable = activeTickable._next;
         if (!activeTickable.paused) {
           render.tick(
             activeTickable,
-            (time - activeTickable._startTime) * activeTickable._speed * engineSpeed,
+            (time - activeTickable._startTime) * activeTickable._speed * this._speed,
             0, // !muteCallbacks
             0, // !internalRender
-            activeTickable._fps < engineFps ? activeTickable.requestTick(time) : consts.tickModes.AUTO
+            activeTickable._fps < engineFps ? activeTickable.requestTick(time, engineDeltaTime) : consts.tickModes.AUTO
           );
         } else {
           helpers.removeChild(this, activeTickable);
@@ -72,26 +83,27 @@ class Engine extends clock.Clock {
         activeTickable = nextTickable;
       }
       additive.additive.update();
+      this._ticking = false;
     }
   }
 
   wake() {
-    if (this.useDefaultMainLoop && !this.reqId) {
-      // Imediatly request a tick to update engine._lastTickTime and get accurate offsetPosition calculation in timer.js
-      this.requestTick(helpers.now());
-      this.reqId = engineTickMethod(tickEngine);
+    if (this.useDefaultMainLoop && !this.reqId && !this.paused) {
+      // Immediately request a tick to update engine._lastTickTime and get accurate _offset calculation in timer.js
+      this.requestTick(this._currentTime = helpers.now());
+      this.reqId = engineTickMethod(wakeEngine);
     }
     return this;
   }
 
   pause() {
-    if (!this.reqId) return;
     this.paused = true;
-    return killEngine();
+    engineCancelMethod(/** @type {NodeJS.Timeout & Number} */(this.reqId));
+    this.reqId = 0;
+    return this;
   }
 
   resume() {
-    if (!this.paused) return;
     this.paused = false;
     helpers.forEachChildren(this, (/** @type {Tickable} */child) => child.resetTime());
     return this.wake();
@@ -99,14 +111,17 @@ class Engine extends clock.Clock {
 
   // Getter and setter for speed
   get speed() {
-    return this._speed * (globals.globals.timeScale === 1 ? 1 : consts.K);
+    return this._speed;
   }
 
   set speed(playbackRate) {
-    const speed = playbackRate * globals.globals.timeScale;
-    if (this._speed === speed) return;
+    // Hold the timers with minValue at a speed of 0, a division by 0 gives them a NaN time.
+    const speed = +playbackRate || consts.minValue;
+    const previousSpeed = this._speed;
+    if (previousSpeed === speed) return;
     this._speed = speed;
-    helpers.forEachChildren(this, (/** @type {Tickable} */child) => child.speed = child._speed);
+    // Keep each timer at the time of its last render, like the speed setter of the timer.
+    helpers.forEachChildren(this, (/** @type {Tickable} */child) => child._startTime += child._currentTime * (1 / previousSpeed - 1 / speed) / child._speed);
   }
 
   // Getter and setter for timeUnit
@@ -115,16 +130,11 @@ class Engine extends clock.Clock {
   }
 
   set timeUnit(unit) {
-    const secondsScale = 0.001;
-    const isSecond = unit === 's';
-    const newScale = isSecond ? secondsScale : 1;
-    if (globals.globals.timeScale !== newScale) {
-      globals.globals.timeScale = newScale;
-      globals.globals.tickThreshold = 200 * newScale;
-      const scaleFactor = isSecond ? secondsScale : consts.K;
+    const timeScale = unit === 's' ? consts.K : 1;
+    if (globals.globals.timeScale !== timeScale) {
       /** @type {Number} */
-      (this.defaults.duration) *= scaleFactor;
-      this._speed *= scaleFactor;
+      (this.defaults.duration) *= globals.globals.timeScale / timeScale;
+      globals.globals.timeScale = timeScale;
     }
   }
 
@@ -151,20 +161,35 @@ const engine = /*#__PURE__*/(() => {
   return engine;
 })();
 
+/** @param {Number} time */
+const holdLateTimers = time => {
+  for (let child = /** @type {Tickable} */(engine._head); child; child = /** @type {Tickable} */(child._next)) {
+    const timeToLastRender = child._currentTime / (child._speed * engine._speed);
+    if (time < child._startTime + timeToLastRender) child._startTime = time - timeToLastRender;
+  }
+};
 
-const tickEngine = () => {
+// Render at the requestAnimationFrame timestamp, the time of the display frame, so each step follows the display and not the work that runs before this callback.
+/** @param {Number} [timestamp] */
+const tickEngine = timestamp => {
   if (engine._head) {
-    engine.reqId = engineTickMethod(tickEngine);
-    engine.update();
+    // Wait one engine frame in Node, which has no display to wait for, requestAnimationFrame ignores the delay.
+    engine.reqId = engineTickMethod(tickEngine, consts.K / engine._fps);
+    engine.update(timestamp);
   } else {
     engine.reqId = 0;
   }
 };
 
-const killEngine = () => {
-  engineCancelMethod(/** @type {NodeJS.Immediate & Number} */(engine.reqId));
-  engine.reqId = 0;
-  return engine;
+// Start the frame slots with no previous tick and the delta one frame before the first frame after a wake, so that frame ticks,
+// starts a new frame slot, and measures one frame instead of the time the engine slept.
+/** @param {Number} [time] */
+const wakeEngine = (time = helpers.now()) => {
+  // Hold a frame that started before the wake at the time of the wake, its timestamp moves the resumed timers back.
+  if (time < engine._currentTime) time = engine._currentTime;
+  engine._lastTickTime = -Infinity;
+  engine._lastTime = time - engine._deltaTime;
+  tickEngine(time);
 };
 
 exports.engine = engine;

@@ -3,7 +3,7 @@ import {
   animate,
   onScroll,
   stagger,
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 // Sync
 

@@ -16,13 +16,6 @@
       pointer-events: none;
     }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.184.0/build/three.module.js"
-      }
-    }
-  </script>
 </head>
 <body>
   <div class="label">three.js port: outer ball overlap -=500 mid-way handoff<br>inner ball: 4 simple sequential adds (no overlap)</div>
@@ -34,8 +27,8 @@
       LineBasicMaterial, LineLoop, BufferAttribute,
     } from 'three';
 
-    import { animate, createTimeline, createTimer } from '../../../../dist/modules/index.js';
-    import '../../../../dist/modules/adapters/three/index.js';
+    import { animate, createTimeline, createTimer } from 'animejs';
+    import 'animejs/adapters/three';
 
     const colors = [
       '#ff3b30',

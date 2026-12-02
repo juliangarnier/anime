@@ -1,12 +1,11 @@
 /**
  * Anime.js - utils - ESM
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
-import { lerp } from '../core/helpers.js';
-export { clamp, round, snap } from '../core/helpers.js';
+import { lerp, snap, clamp, round } from '../core/helpers.js';
 
 /**
  * Rounds a number to fixed decimal places
@@ -74,7 +73,7 @@ const radToDeg = radians => radians * 180 / Math.PI;
  *
  * @param  {Number} start - Starting value
  * @param  {Number} end - Target value
- * @param  {Number} deltaTime - Delta time in ms
+ * @param  {Number} deltaTime - Delta time in the time unit
  * @param  {Number} factor - Interpolation factor in the range [0, 1]
  * @return {Number} The interpolated value
  */
@@ -82,4 +81,4 @@ const damp = (start, end, deltaTime, factor) => {
   return !factor ? start : factor === 1 ? end : lerp(start, end, 1 - Math.exp(-factor * deltaTime * .1));
 };
 
-export { damp, degToRad, lerp, mapRange, padEnd, padStart, radToDeg, roundPad, wrap };
+export { clamp, damp, degToRad, lerp, mapRange, padEnd, padStart, radToDeg, round, roundPad, snap, wrap };

@@ -1,4 +1,4 @@
-import { createLayout, utils, stagger } from '../../../dist/modules/index.js';
+import { createLayout, utils, stagger } from 'animejs';
 
 const planetTypes = [
   "Rocky planet",
@@ -92,6 +92,7 @@ for (let i = 0; i < initialPlanets; i++) {
 }
 
 const cardsLayout = createLayout($root, {
+  id: 'Planet cards layout',
   properties: ['font-size'],
   enterFrom: {
     opacity: $el => $el.classList.contains('card') ? `1` : '0',
@@ -108,6 +109,7 @@ const cardsLayout = createLayout($root, {
 });
 
 const modalLayout = createLayout($overlay, {
+  id: 'Planet modal layout',
   children: ['.card', '.card-image', '.card-image-grid', '.card-title', '.card-type', '.close-overlay'],
   properties: ['--overlay-alpha'],
   duration: 500,
@@ -120,7 +122,7 @@ const closeModal = () => {
     $card = utils.$('#root .card.is-open')[0];
     $card.classList.remove('is-open');
     $card.focus({ preventScroll: true });
-  }).then(() => {
+  }, { id: 'Planet modal close' }).then(() => {
     $card.focus({ preventScroll: true });
   })
 };
@@ -143,7 +145,7 @@ const handleClick = e => {
       $overlay.showModal();
       $clone.querySelector('button').disabled = false;
       $card.classList.add('is-open');
-    });
+    }, { id: 'Planet modal open' });
   }
   if ($target.closest('#overlay .close-overlay') || $target.id === 'overlay') {
     closeModal();
@@ -189,6 +191,7 @@ const handleClick = e => {
         }
       }
     }, {
+      id: 'Planet cards rearrange',
       duration: isAction ? 350 : 450,
       ease: isAction ? 'out(3)' : 'inOut(3)',
       delay: isAction ? 0 : stagger([0, 350])

@@ -1,13 +1,12 @@
 /**
  * Anime.js - utils - ESM
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
 import { noop } from '../core/consts.js';
-import { globals } from '../core/globals.js';
-import { isFnc, isUnd } from '../core/helpers.js';
+import { isFnc, isUnd, fromMs } from '../core/helpers.js';
 import { Timer } from '../timer/timer.js';
 
 /**
@@ -22,7 +21,7 @@ import { Timer } from '../timer/timer.js';
  * @return {Timer}
  */
 const sync = (callback = noop) => {
-  return new Timer({ duration: 1 * globals.timeScale, onComplete: callback }, null, 0).resume();
+  return new Timer({ duration: fromMs(1), onComplete: callback }, null, 0).resume();
 };
 
 /**

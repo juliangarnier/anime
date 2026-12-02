@@ -107,8 +107,10 @@ suite('Timings', () => {
       alternate: true,
       autoplay: false,
     });
+    expect(utils.get('#target-id', 'scale', false)).to.equal(.75);
+    // Seek to the start of the animation, before the time that the negative delay skips.
     animation.seek(0);
-    expect(utils.get('#target-id', 'scale', false)).to.equal(.75)
+    expect(utils.get('#target-id', 'scale', false)).to.equal(0);
   });
 
   test('Get and set iterationProgress on non looped animation', () => {
@@ -167,6 +169,67 @@ suite('Timings', () => {
     expect(animation.currentTime).to.equal(4000);
   });
 
+  test('Sets currentIteration and iterationCurrentTime after the loopDelay of the previous iterations', () => {
+    const animation = animate('#target-id', {
+      scale: [0, 1],
+      ease: 'linear',
+      duration: 1000,
+      loopDelay: 500,
+      autoplay: false,
+      loop: 2,
+    });
+    animation.currentIteration = 1;
+    expect(animation.currentIteration).to.equal(1);
+    expect(animation.currentTime).to.equal(1500);
+    animation.iterationCurrentTime = 250;
+    expect(animation.currentTime).to.equal(1750);
+    expect(utils.get('#target-id', 'scale', false)).to.equal(.25);
+    animation.currentIteration = 99;
+    expect(animation.currentIteration).to.equal(2);
+    expect(animation.currentTime).to.equal(3000);
+  });
+
+  test('Reverses inside a loop delay without a jump and plays the timeline backward', () => {
+    const target = { x: 0 };
+    const animation = animate(target, { x: 100, duration: 1000, loop: 2, loopDelay: 500, ease: 'linear', autoplay: false });
+    animation.seek(1200);
+    animation.reverse();
+    animation.pause();
+    // x jumped to 70 and the playback went on in the next loop.
+    const values = [target.x];
+    const time = animation.currentTime;
+    [100, 200, 300, 700].forEach(elapsed => {
+      animation.seek(time + elapsed);
+      values.push(Math.round(target.x * 1e6) / 1e6);
+    });
+    expect(values).to.deep.equal([100, 100, 100, 90, 50]);
+  });
+
+  test('Calls onLoop of a reversed animation with a loopDelay at the start of each loop delay', () => {
+    const target = { x: 0 };
+    /** @type {Array<Array<Number>>} */
+    const loops = [];
+    let time = 0;
+    const animation = animate(target, {
+      x: 100, duration: 1000, loop: 2, loopDelay: 500, reversed: true, ease: 'linear', autoplay: false,
+      onLoop: self => loops.push([time, self.currentIteration]),
+    });
+    for (time = 0; time <= 4000; time += 100) animation.seek(time);
+    // A reversed loop delay holds the start of the next loop, so the loop changes when the delay starts.
+    expect(loops).to.deep.equal([[1000, 1], [2500, 2]]);
+  });
+
+  test('Reverses a looped animation with a loopDelay at the same value', () => {
+    const target = { x: 0 };
+    const animation = animate(target, { x: 100, duration: 1000, loop: 2, loopDelay: 500, ease: 'linear', autoplay: false });
+    animation.seek(400);
+    animation.reverse();
+    animation.pause();
+    // The mirror time ignored the loop delays, x jumped from 40 to 0.
+    expect(target.x).to.equal(40);
+    expect(animation.currentTime).to.equal(3600);
+  });
+
   test('Get and set currentTime on a looped animation with pre-defined iterations', () => {
     const animation = animate('#target-id', {
       scale: [0, 1],
@@ -221,4 +284,21 @@ suite('Timings', () => {
     expect(animation.cancelled).to.equal(false);
     expect(animation.paused).to.equal(false);
   });
+
+  test('Reaches the end value on a seek to a decimal duration after a decimal delay', () => {
+    const target = { x: 0 };
+    const animation = animate(target, { x: 100, duration: 17.3, delay: 26.6, ease: 'linear', autoplay: false });
+    animation.seek(17.3);
+    expect(target.x).to.equal(100);
+    animation.cancel();
+  });
+
+  test('Holds the start of the next loop of a reversed animation during each loop delay', () => {
+    const target = { x: 0 };
+    const animation = animate(target, { x: 100, duration: 1000, loop: 2, loopDelay: 500, reversed: true, ease: 'linear', autoplay: false });
+    const values = [1250, 2750].map(time => (animation.seek(time), target.x));
+    expect(values).to.deep.equal([100, 100]);
+    animation.cancel();
+  });
+
 });

@@ -1,16 +1,13 @@
 # Anime.js
 
 <p align="center">
-  <picture align="center">
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/images/animejs-v4-logo-animation-dark.gif">
-    <img align="center" alt="Anime.js V4 logo animation" src="./assets/images/animejs-v4-logo-animation.gif" width="560">
-  </picture>
+  <img align="center" alt="The Anime.js v5 logo animation in the Anime.js editor" src="./assets/images/animejs-v5-editor-logo.png" width="812">
 </p>
 
 <p align="center">
   <strong>
-  <em>Anime.js</em> is a fast, multipurpose and lightweight JavaScript animation library with a simple, yet powerful API.<br>
-  It works with CSS properties, SVG, DOM attributes and JavaScript Objects.
+  <em>Anime.js</em> is a fast, versatile and lightweight animation engine for the web, with a simple yet powerful API and a visual editor.<br>
+  It works with CSS, SVG, HTML, WebGL, WebGPU and Canvas2D objects.
   </strong>
 </p>
 
@@ -113,7 +110,7 @@ Get featured here by becoming a <a target="_blank" href="https://github.com/spon
 
 ## Usage
 
-Anime.js V4 works by importing ES modules like so:
+Anime.js works by importing ES modules like so:
 
 
 <table>
@@ -144,13 +141,14 @@ animate('.square', {
 </tr>
 </table>
 
-## V4 Documentation
+## Documentation
 
 The full documentation is available [here](https://animejs.com/documentation).
 
-## V3 Migration guide
+## Migration guides
 
-You can find the v3 to v4 migration guide [here](https://github.com/juliangarnier/anime/wiki/Migrating-from-v3-to-v4).
+Coming from V4, the breaking changes are listed in the V5 [release notes](https://github.com/juliangarnier/anime/releases).
+Coming from V3, follow the v3 to v4 migration guide [here](https://github.com/juliangarnier/anime/wiki/Migrating-from-v3-to-v4) first.
 
 ## NPM development scripts
 
@@ -159,11 +157,16 @@ Then, execute the following scripts with `npm run <script>`.
 
 | script | action |
 | ------ | ------ |
-| `dev` | Watches for changes in `src/**/*.js`, bundles the ESM version to `lib/` and creates type declarations in `types/` |
-| `dev:test` | Runs `dev` and `test:browser` concurrently |
-| `build` | Bundles ESM / UMD / CJS / IIFE versions to `lib/` and creates type declarations in `types/` |
+| `dev` | Watches for changes in `src/**/*.js`, builds the ESM and CJS modules to `dist/modules/` and creates type declarations next to them |
+| `build` | Builds the ESM and CJS modules to `dist/modules/`, the ESM and UMD bundles to `dist/bundles/`, and creates type declarations in `dist/modules/` |
+| `test` | Builds, then runs the type checks and the Node and browser test suites |
 | `test:browser` | Starts a local server and runs all browser-related tests |
+| `test:headless` | Runs the browser test suite in headless Chrome and reports pass / fail |
 | `test:node` | Starts Node-related tests |
-| `open:examples` | Starts a local server to browse the examples locally |
+| `typecheck` | Checks the types of the source, the tests and the examples |
+| `open:examples` | Serves the examples with an index of all pages. They run `dist/modules/`, so run `dev` beside it |
+| `open:examples:editor` | Serves the examples with the Anime.js editor |
+| `open:playground` | Serves the test playground pages with an index of all pages, run `dev` beside it |
+| `open:playground:editor` | Serves the test playground pages with the Anime.js editor |
 
 © [Julian Garnier](http://juliangarnier.com) | [MIT License](LICENSE.md)

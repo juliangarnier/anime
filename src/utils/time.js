@@ -3,12 +3,9 @@ import {
 } from '../core/consts.js';
 
 import {
-  globals,
-} from '../core/globals.js';
-
-import {
   isFnc,
   isUnd,
+  fromMs,
 } from '../core/helpers.js';
 
 import {
@@ -27,7 +24,7 @@ import {
  * @return {Timer}
  */
 export const sync = (callback = noop) => {
-  return new Timer({ duration: 1 * globals.timeScale, onComplete: callback }, null, 0).resume();
+  return new Timer({ duration: fromMs(1), onComplete: callback }, null, 0).resume();
 }
 
 /**

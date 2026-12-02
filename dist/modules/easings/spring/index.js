@@ -1,13 +1,13 @@
 /**
  * Anime.js - easings - ESM
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
 
-import { K, minValue, noop } from '../../core/consts.js';
-import { globals } from '../../core/globals.js';
-import { isUnd, clamp, pow, PI, round, sqrt, abs, exp, cos, sin } from '../../core/helpers.js';
+import { K, noop, minValue } from '../../core/consts.js';
+import { makeTweakable } from '../../core/globals.js';
+import { isUnd, clamp, toMs, pow, PI, round, sqrt, abs, fromMs, max, min, exp, cos, sin } from '../../core/helpers.js';
 import { setValue } from '../../core/values.js';
 
 /**
@@ -29,7 +29,9 @@ import { setValue } from '../../core/values.js';
  * (c) 2016 Webkit - Apple Inc
  */
 
-const maxSpringParamValue = K * 10;
+// K * K puts the ceiling where the w0 clamp saturates, so a stretch can compress any
+// spring down to its rest window instead of stalling on an artificial parameter bound.
+const maxSpringParamValue = K * K;
 
 class Spring {
   /**
@@ -44,7 +46,7 @@ class Spring {
     this.maxRestSteps = this.restDuration / this.timeStep / K; // How many steps allowed after reaching restThreshold before stopping the duration calculation
     this.maxIterations = this.maxDuration / this.timeStep / K; // Calculate the maximum iterations allowed based on maxDuration
     this.bn = clamp(setValue(parameters.bounce, .5), -1, 1); // The bounce percentage between -1 and 1.
-    this.pd = clamp(setValue(parameters.duration, 628), 10 * globals.timeScale, maxSpringParamValue * globals.timeScale); // The perceived duration
+    this.pd = clamp(isUnd(parameters.duration) ? 628 : toMs(parameters.duration), 10, maxSpringParamValue); // The perceived duration
     this.m = clamp(setValue(parameters.mass, 1), 1, maxSpringParamValue);
     this.s = clamp(setValue(parameters.stiffness, 100), minValue, maxSpringParamValue);
     this.d = clamp(setValue(parameters.damping, 10), minValue, maxSpringParamValue);
@@ -55,16 +57,16 @@ class Spring {
     this.b = 0;
     this.completed = false;
     this.solverDuration = 0;
-    this.settlingDuration = 0;
+    this._settlingDuration = 0;
     /** @type {JSAnimation} */
     this.parent = null;
-    /** @type {Callback<JSAnimation>} */
+    /** @type {Callback<JSAnimation, this>} */
     this.onComplete = parameters.onComplete || noop;
     if (hasBounceOrDuration) this.calculateSDFromBD();
     this.compute();
     /** @type {EasingFunction} */
     this.ease = t => {
-      const currentTime = t * this.settlingDuration;
+      const currentTime = t * this._settlingDuration;
       const completed = this.completed;
       const perceivedTime = this.pd;
       if (currentTime >= perceivedTime && !completed) {
@@ -100,7 +102,7 @@ class Spring {
   calculateSDFromBD() {
     // Apple's SwiftUI perceived spring duration implementation https://developer.apple.com/videos/play/wwdc2023/10158/?time=1010
     // Equations taken from Kevin Grajeda's article https://www.kvin.me/posts/effortless-ui-spring-animations
-    const pds = globals.timeScale === 1 ? this.pd / K : this.pd;
+    const pds = this.pd / K;
     // Mass and velocity should be set to their default values
     this.m = 1;
     this.v = 0;
@@ -124,7 +126,7 @@ class Spring {
     // Calculate perceived duration and bounce from stiffness and damping
     // Note: We assumes m = 1 and v = 0 for these calculations
     const pds = (2 * PI) / sqrt(this.s);
-    this.pd = pds * (globals.timeScale === 1 ? K : 1);
+    this.pd = pds * K;
     const zeta = this.d / (2 * sqrt(this.s));
     if (zeta <= 1) {
       // Critically damped to underdamped
@@ -134,7 +136,7 @@ class Spring {
       this.bn = (4 * PI) / (this.d * pds) - 1;
     }
     this.bn = round(clamp(this.bn, -1, 1), 3);
-    this.pd = round(clamp(this.pd, 10 * globals.timeScale, maxSpringParamValue * globals.timeScale), 3);
+    this.pd = round(clamp(this.pd, 10, maxSpringParamValue), 3);
   }
 
   compute() {
@@ -169,7 +171,54 @@ class Spring {
       solverTime += timeStep;
       iterations++;
     }
-    this.settlingDuration = round(this.solverDuration * K, 0) * globals.timeScale;
+    this._settlingDuration = round(this.solverDuration * K, 0);
+  }
+
+  get settlingDuration() {
+    return fromMs(this._settlingDuration);
+  }
+
+  /**
+   * Lowest settlingDuration stretch can reach, the rest detection window scaled to the current
+   * time unit. stretch refuses any target at or below it.
+   * @return {Number}
+   */
+  get minSettlingDuration() {
+    return fromMs(this.restDuration);
+  }
+
+  /**
+   * Retunes stiffness, damping and velocity so the spring settles at the given duration,
+   * keeping its bounce and curve shape. Targets at or below minSettlingDuration are refused,
+   * and a target below what the parameter bounds allow lands on that reachable floor instead.
+   * @param {Number} duration The target settlingDuration
+   * @return {this}
+   */
+  stretch(duration) {
+    // Derive the factor from the response part and refine against the solver,
+    // the constant restDuration window makes rest detection not scale invariant.
+    const rest = this.restDuration;
+    const tolerance = this.timeStep * K;
+    duration = toMs(duration);
+    if (!(duration > rest)) return this;
+    for (let i = 0; i < 8; i++) {
+      const previous = this._settlingDuration;
+      if (abs(previous - duration) <= tolerance) break;
+      // Bound the factor so no parameter clamps on its own, a lone clamp would break zeta and
+      // turn the retune into a different spring.
+      const lowest = max(sqrt(this.s / maxSpringParamValue), this.d / maxSpringParamValue, abs(this.v) / maxSpringParamValue);
+      const highest = min(sqrt(this.s / minValue), this.d / minValue);
+      const factor = clamp((duration - rest) / (previous - rest), lowest, highest);
+      if (!(factor > 0) || factor === Infinity || factor === 1) break;
+      // Scale each parameter by its time dimension so zeta holds and the response time scales exactly.
+      this.s = clamp(round(this.s / (factor * factor), 6), minValue, maxSpringParamValue);
+      this.d = clamp(round(this.d / factor, 6), minValue, maxSpringParamValue);
+      this.v = clamp(round(this.v / factor, 6), -maxSpringParamValue, maxSpringParamValue);
+      this.pd = clamp(round(this.pd * factor, 3), 10, maxSpringParamValue);
+      this.compute();
+      if (this._settlingDuration === previous) break;
+    }
+    return this;
   }
 
   get bounce() {
@@ -183,11 +232,11 @@ class Spring {
   }
 
   get duration() {
-    return this.pd;
+    return fromMs(this.pd);
   }
 
   set duration(v) {
-    this.pd = clamp(setValue(v, 1), 10 * globals.timeScale, maxSpringParamValue * globals.timeScale);
+    this.pd = clamp(toMs(setValue(v, 1)), 10, maxSpringParamValue);
     this.calculateSDFromBD();
     this.compute();
   }
@@ -235,7 +284,10 @@ class Spring {
  * @param {SpringParams} [parameters]
  * @returns {Spring}
  */
-const spring = (parameters) => new Spring(parameters);
+const springFactory = (parameters) => new Spring(parameters);
+
+/** Creates a spring easing from its physical parameters. */
+const spring = /** @type {typeof springFactory} */(makeTweakable('Ease', 'spring', springFactory));
 
 /**
  * @deprecated createSpring() is deprecated use spring() instead

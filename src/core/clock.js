@@ -9,6 +9,11 @@ import {
   defaults,
 } from './globals.js';
 
+import {
+  clamp,
+  fromMs,
+} from './helpers.js';
+
 /**
  * @import {
  *   Tickable,
@@ -24,18 +29,20 @@ export class Clock {
 
   /** @param {Number} [initTime] */
   constructor(initTime = 0) {
+    // Start _deltaTime as negative zero so V8 stores it as a double, then reset it to zero, see the Timer constructor.
     /** @type {Number} */
-    this.deltaTime = 0;
+    this._deltaTime = -0;
+    this._deltaTime = 0;
     /** @type {Number} */
     this._currentTime = initTime;
     /** @type {Number} */
     this._lastTickTime = initTime;
     /** @type {Number} */
     this._startTime = initTime;
+    // Start _skippedTime as negative zero so V8 stores it as a double, a timer then keeps its class at its first decimal time.
     /** @type {Number} */
-    this._lastTime = initTime;
-    /** @type {Number} */
-    this._frameDuration = K / maxFps;
+    this._skippedTime = -0;
+    this._skippedTime = 0;
     /** @type {Number} */
     this._fps = maxFps;
     /** @type {Number} */
@@ -48,6 +55,10 @@ export class Clock {
     this._tail = null;
   }
 
+  get deltaTime() {
+    return fromMs(this._deltaTime);
+  }
+
   get fps() {
     return this._fps;
   }
@@ -55,10 +66,8 @@ export class Clock {
   set fps(frameRate) {
     const fr = +frameRate;
     const fps = fr < minValue ? minValue : fr;
-    const frameDuration = K / fps;
     if (fps > defaults.frameRate) defaults.frameRate = fps;
     this._fps = fps;
-    this._frameDuration = frameDuration;
   }
 
   get speed() {
@@ -72,32 +81,24 @@ export class Clock {
 
   /**
    * @param  {Number} time
+   * @param  {Number} [period] The time since the previous frame of the display
    * @return {tickModes}
    */
-  requestTick(time) {
-    const frameDuration = this._frameDuration;
+  requestTick(time, period = K / this._fps) {
+    const frameDuration = K / this._fps;
     const elapsed = time - this._lastTickTime;
-    const scaled = frameDuration * .25;
-    const tolerance = scaled < 4 ? scaled : 4;
-    // Tolerance prevents dropping frames that arrive a bit early due to RAF jitter
-    // typically <= ~25% of frame duration and capped at 4ms so it doesn't dominate at high fps.
-    // e.g. at 60fps (frameDuration=16.667ms) a frame arriving after 15ms:
-    // - without tolerance: 15 < 16.667 -> skip
-    // - with tolerance: 15 + 4 >= 16.667 -> tick
+    // Tick the frame nearest to the next slot, a frame less than half a display frame before the slot is nearer than the frame after it.
+    // A display slower than the frame rate ticks each frame, a second call at the same time has no display frame and does not tick.
+    const tolerance = (period < frameDuration ? period : frameDuration) * .5;
     if (elapsed + tolerance < frameDuration) return tickModes.NONE;
-    this._lastTickTime = elapsed >= frameDuration ? time - (elapsed % frameDuration) : time;
+    // Move the slots back by the time an early frame comes before its slot, up to 1% of a frame, so a display up to 1% faster than the frame rate skips no frame.
+    const lead = clamp(frameDuration - elapsed, 0, frameDuration * .01);
+    // Keep the slots for a frame up to 1.5 tolerances late so the noise of a frame time loses no update, a larger factor gives two short intervals after a late frame.
+    const isNearSlot = elapsed < frameDuration + tolerance * 1.5;
+    // Move the slots by one frame of the frame rate, so a faster display keeps the frame rate.
+    // Start them at a later frame, so the stale slots of a timer that ran without a limit give no update right after it.
+    this._lastTickTime = isNearSlot ? this._lastTickTime + frameDuration - lead : time;
     return tickModes.AUTO;
-  }
-
-  /**
-   * @param  {Number} time
-   * @return {Number}
-   */
-  computeDeltaTime(time) {
-    const delta = time - this._lastTime;
-    this.deltaTime = delta;
-    this._lastTime = time;
-    return delta;
   }
 
 }

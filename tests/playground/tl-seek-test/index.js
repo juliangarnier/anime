@@ -2,7 +2,7 @@ import {
   createTimeline,
   stagger,
   utils,
-} from '../../../dist/modules/index.js';
+} from 'animejs';
 
 const count = 2000;
 

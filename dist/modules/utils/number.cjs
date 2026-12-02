@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - CJS
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -75,7 +75,7 @@ const radToDeg = radians => radians * 180 / Math.PI;
  *
  * @param  {Number} start - Starting value
  * @param  {Number} end - Target value
- * @param  {Number} deltaTime - Delta time in ms
+ * @param  {Number} deltaTime - Delta time in the time unit
  * @param  {Number} factor - Interpolation factor in the range [0, 1]
  * @return {Number} The interpolated value
  */

@@ -5,7 +5,7 @@ import {
   createTimer,
   createScope,
   onScroll
-} from '../../../../dist/modules/index.js';
+} from 'animejs';
 
 const [$animResume] = utils.$('#animation-resume');
 const [$animPlay] = utils.$('#animation-play');

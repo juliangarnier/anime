@@ -1,6 +1,6 @@
 /**
  * Anime.js - svg - ESM
- * @version v4.5.0
+ * @version v5.0.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -21,28 +21,30 @@ import { getPath } from './helpers.js';
 // Motion path animation
 
 /**
- * @param {SVGGeometryElement} $path
  * @param {Number} totalLength
  * @param {Number} progress
  * @param {Number} lookup
  * @param {Boolean} shouldClamp
- * @return {DOMPoint}
+ * @return {Number}
  */
-const getPathPoint = ($path, totalLength, progress, lookup, shouldClamp) => {
+const getLengthOnPath = (totalLength, progress, lookup, shouldClamp) => {
   const point = progress + lookup;
-  const pointOnPath = shouldClamp
+  return shouldClamp
     ? Math.max(0, Math.min(point, totalLength)) // Clamp between 0 and totalLength
     : (point % totalLength + totalLength) % totalLength; // Wrap around
-  return $path.getPointAtLength(pointOnPath);
 };
 
 /**
  * @param {SVGGeometryElement} $path
  * @param {String} pathProperty
- * @param {Number} [offset=0]
+ * @param {Number} offset
+ * @param {{
+ *   length: Number,
+ *   point: DOMPoint,
+ * }} xLookup
  * @return {FunctionValue}
  */
-const getPathProgess = ($path, pathProperty, offset = 0) => {
+const getPathProgress = ($path, pathProperty, offset, xLookup) => {
   return $el => {
     const totalLength = +($path.getTotalLength());
     const inSvg = $el[isSvgSymbol];
@@ -57,11 +59,17 @@ const getPathProgess = ($path, pathProperty, offset = 0) => {
         const offsetLength = offset * totalLength;
         const newProgress = progress + offsetLength;
         if (pathProperty === 'a') {
-          const p0 = getPathPoint($path, totalLength, newProgress, -1, shouldClamp);
-          const p1 = getPathPoint($path, totalLength, newProgress, 1, shouldClamp);
+          const p0 = $path.getPointAtLength(getLengthOnPath(totalLength, newProgress, -1, shouldClamp));
+          const p1 = $path.getPointAtLength(getLengthOnPath(totalLength, newProgress, 1, shouldClamp));
           return atan2(p1.y - p0.y, p1.x - p0.x) * 180 / PI;
         } else {
-          const p = getPathPoint($path, totalLength, newProgress, 0, shouldClamp);
+          const length = getLengthOnPath(totalLength, newProgress, 0, shouldClamp);
+          // Read the point of x on each call so a path that changes is followed, y shares it at the same length.
+          if (pathProperty === 'x') {
+            xLookup.length = length;
+            xLookup.point = $path.getPointAtLength(length);
+          }
+          const p = length === xLookup.length ? xLookup.point : $path.getPointAtLength(length);
           return pathProperty === 'x' ?
             inSvg || !ctm ? p.x : p.x * ctm.a + p.y * ctm.c + ctm.e :
             inSvg || !ctm ? p.y : p.x * ctm.b + p.y * ctm.d + ctm.f
@@ -78,10 +86,11 @@ const getPathProgess = ($path, pathProperty, offset = 0) => {
 const createMotionPath = (path, offset = 0) => {
   const $path = getPath(path);
   if (!$path) return;
+  const xLookup = { length: NaN, point: /** @type {DOMPoint} */(null) };
   return {
-    translateX: getPathProgess($path, 'x', offset),
-    translateY: getPathProgess($path, 'y', offset),
-    rotate: getPathProgess($path, 'a', offset),
+    translateX: getPathProgress($path, 'x', offset, xLookup),
+    translateY: getPathProgress($path, 'y', offset, xLookup),
+    rotate: getPathProgress($path, 'a', offset, xLookup),
   }
 };
 

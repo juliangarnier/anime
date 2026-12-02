@@ -1,4 +1,4 @@
-import { createTimeline, utils, stagger } from '../../dist/modules/index.js';
+import { createTimeline, utils, stagger } from 'animejs';
 
 const staggerVisualizerEl = document.querySelector('.stagger-visualizer');
 const fragment = document.createDocumentFragment();
@@ -19,23 +19,26 @@ let index = utils.random(0, numberOfElements);
 let nextIndex = 0;
 
 utils.set('.cursor', {
+  id: 'Grid stagger cursor rest',
   x: stagger('-1rem', {grid, from: index, axis: 'x'}),
   y: stagger('-1rem', {grid, from: index, axis: 'y'})
 });
 
 function animateGrid() {
 
-  if (animation) animation.pause();
+  if (animation) animation.cancel();
 
   nextIndex = utils.random(0, numberOfElements);
 
   animation = createTimeline({
+    id: 'Grid stagger ripple cycle',
     defaults: {
       ease: 'inOutQuad',
     },
     onComplete: animateGrid
   })
   .add('.cursor', {
+    id: 'Grid stagger cursor pulse',
     keyframes: [
       { scale: .625 },
       { scale: 1.125 },
@@ -44,6 +47,7 @@ function animateGrid() {
     duration: 600
   })
   .add('.dot', {
+    id: 'Grid stagger dots ripple',
     keyframes: [
       {
         x: stagger('-.175rem', {grid, from: index, axis: 'x'}),
@@ -64,10 +68,12 @@ function animateGrid() {
     delay: stagger(50, {grid, from: index}),
   }, 0)
   .add('.cursor', {
+    id: 'Grid stagger cursor move',
     x: { from: stagger('-1rem', {grid, from: index, axis: 'x'}), to: stagger('-1rem', {grid, from: nextIndex, axis: 'x'}), duration: utils.random(800, 1200) },
     y: { from: stagger('-1rem', {grid, from: index, axis: 'y'}), to: stagger('-1rem', {grid, from: nextIndex, axis: 'y'}), duration: utils.random(800, 1200) },
     ease: 'outCirc'
   }, '-=1500')
+  .init()
 
   index = nextIndex;
 

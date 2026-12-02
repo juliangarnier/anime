@@ -75,7 +75,7 @@ export const radToDeg = radians => radians * 180 / Math.PI;
  *
  * @param  {Number} start - Starting value
  * @param  {Number} end - Target value
- * @param  {Number} deltaTime - Delta time in ms
+ * @param  {Number} deltaTime - Delta time in the time unit
  * @param  {Number} factor - Interpolation factor in the range [0, 1]
  * @return {Number} The interpolated value
  */

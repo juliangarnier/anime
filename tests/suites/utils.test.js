@@ -283,6 +283,126 @@ suite('Utils', () => {
     }
   });
 
+  test('utils.random positional draws integers within range that vary', () => {
+    const values = [];
+    for (let i = 0; i < 100; i++) {
+      const value = utils.random(10, 20);
+      expect(value).to.be.within(10, 20);
+      expect(value % 1).to.equal(0);
+      values.push(value);
+    }
+    expect(new Set(values).size).to.be.above(1);
+  });
+
+  test('utils.random object form honours min, max and decimals', () => {
+    let fractionalSeen = false;
+    for (let i = 0; i < 100; i++) {
+      const value = utils.random({ min: 1000, max: 2000, decimals: 2 });
+      expect(value).to.be.within(1000, 2000);
+      if (value % 1 !== 0) fractionalSeen = true;
+    }
+    expect(fractionalSeen).to.equal(true);
+  });
+
+  test('utils.random with a seed is reproducible and seed-dependent', () => {
+    expect(utils.random({ min: 0, max: 1000000, seed: 7 })).to.equal(utils.random({ min: 0, max: 1000000, seed: 7 }));
+    expect(utils.random({ min: 0, max: 1000000, seed: 7 })).to.not.equal(utils.random({ min: 0, max: 1000000, seed: 8 }));
+  });
+
+  test('utils.random with perTarget returns a generator drawing varying values in range', () => {
+    const generator = utils.random({ min: 1000, max: 2000, perTarget: true });
+    expect(generator).to.be.a('function');
+    const values = [];
+    for (let i = 0; i < 100; i++) {
+      const value = generator();
+      expect(value).to.be.within(1000, 2000);
+      values.push(value);
+    }
+    expect(new Set(values).size).to.be.above(1);
+  });
+
+  test('utils.random with perTarget and a seed draws a reproducible varying sequence', () => {
+    const a = utils.random({ min: 0, max: 1000, seed: 3, perTarget: true });
+    const b = utils.random({ min: 0, max: 1000, seed: 3, perTarget: true });
+    const sequence = [];
+    for (let i = 0; i < 20; i++) {
+      const value = a();
+      expect(b()).to.equal(value);
+      sequence.push(value);
+    }
+    expect(new Set(sequence).size).to.be.above(1);
+  });
+
+  test('Draws a separate value, delay and duration for each target with utils.random perTarget', () => {
+    const generators = () => ({
+      x: utils.random({ min: 100, max: 200, seed: 1, perTarget: true }),
+      delay: utils.random({ min: 0, max: 50, seed: 2, perTarget: true }),
+      duration: utils.random({ min: 100, max: 300, seed: 3, perTarget: true }),
+    });
+    const targets = [0, 1, 2, 3].map(() => ({ x: 0 }));
+    const drawn = generators();
+    const animation = animate(targets, { x: drawn.x, delay: drawn.delay, duration: drawn.duration, ease: 'inQuad', autoplay: false });
+    // The same seeds replay the draws, one per target in target order.
+    const expected = generators();
+    const xs = targets.map(() => expected.x());
+    const delays = targets.map(() => expected.delay());
+    const durations = targets.map(() => expected.duration());
+    expect(new Set(xs).size).to.equal(targets.length);
+    // The smallest delay becomes the animation delay, seek times start after it.
+    const firstDelay = Math.min(...delays);
+    for (const time of [30, 120, 250, 400, 120]) {
+      animation.seek(time);
+      targets.forEach((target, i) => {
+        const progress = Math.min(1, Math.max(0, (time - (delays[i] - firstDelay)) / durations[i]));
+        expect(target.x).to.be.closeTo(xs[i] * progress * progress, 1e-9);
+      });
+    }
+    animation.cancel();
+  });
+
+  test('utils.createSeededRandom draws a reproducible varying sequence and honours per-call range', () => {
+    const a = utils.createSeededRandom(42);
+    const b = utils.createSeededRandom(42);
+    const sequence = [];
+    let aboveDefaultMax = false;
+    for (let i = 0; i < 20; i++) {
+      const value = a(0, 1000);
+      expect(b(0, 1000)).to.equal(value);
+      expect(value).to.be.within(0, 1000);
+      if (value > 1) aboveDefaultMax = true;
+      sequence.push(value);
+    }
+    expect(new Set(sequence).size).to.be.above(1);
+    expect(aboveDefaultMax).to.equal(true);
+  });
+
+  test('utils.createSeededRandom diverges for different seeds', () => {
+    const a = utils.createSeededRandom(1);
+    const b = utils.createSeededRandom(2);
+    expect(a(0, 1000000)).to.not.equal(b(0, 1000000));
+  });
+
+  test('utils.createSeededRandom accepts a params object and perTarget honouring its range', () => {
+    expect(utils.createSeededRandom(8)({ min: 1000, max: 2000 })).to.be.within(1000, 2000);
+    const generator = utils.createSeededRandom(8)({ min: 1000, max: 2000, perTarget: true });
+    expect(generator).to.be.a('function');
+    const values = [];
+    for (let i = 0; i < 20; i++) {
+      const value = generator();
+      expect(value).to.be.within(1000, 2000);
+      values.push(value);
+    }
+    expect(new Set(values).size).to.be.above(1);
+  });
+
+  test('utils.randomPick returns an element and a seeded rng picks deterministically', () => {
+    const array = [10, 20, 30, 40, 50];
+    for (let i = 0; i < 50; i++) expect(array).to.include(utils.randomPick(array));
+    const picks = [];
+    for (let i = 0; i < 10; i++) picks.push(utils.randomPick(array, utils.createSeededRandom(2)));
+    expect(new Set(picks).size).to.equal(1);
+  });
+
   test('utils.snap', () => {
     const array = [25, 100, 400];
     const snap = 25;
@@ -299,6 +419,68 @@ suite('Utils', () => {
     expect(utils.snap(200, array)).to.equal(100);
     expect(utils.snap(300, array)).to.equal(400);
     expect(utils.snap(1000, array)).to.equal(400);
+  });
+
+  test('utils.remove(target, animation) keeps the animation seekable', () => {
+    const target = { x: 0, y: 0 };
+    const partial = animate(target, { x: 100, y: 100, duration: 100, ease: 'linear', autoplay: false });
+    utils.remove(target, partial, 'x');
+    partial.seek(50);
+    expect([target.x, target.y]).to.deep.equal([0, 50]);
+    const emptied = animate(target, { x: 100, y: 100, duration: 100, ease: 'linear', autoplay: false });
+    utils.remove(target, emptied);
+    emptied.seek(75);
+    expect([target.x, target.y]).to.deep.equal([0, 50]);
+  });
+
+  test('Keeps updating the other transforms of an element after removing one of its transform properties', () => {
+    const [first, second, third, fourth] = [0, 1, 2, 3].map(() => document.body.appendChild(document.createElement('div')));
+    const transforms = animate([first, second], { x: 100, rotate: 90, duration: 100, ease: 'linear', autoplay: false });
+    utils.remove(first, transforms, 'rotate');
+    transforms.seek(50);
+    expect(first.style.transform).to.contain('translateX(50px)');
+    expect(second.style.transform).to.contain('translateX(50px)');
+    const mixed = animate([third, fourth], { x: 100, opacity: .5, rotate: 90, duration: 100, ease: 'linear', autoplay: false });
+    utils.remove(fourth, mixed, 'rotate');
+    mixed.seek(50);
+    expect(fourth.style.transform).to.contain('translateX(50px)');
+    transforms.revert();
+    mixed.revert();
+    [first, second, third, fourth].forEach(element => element.remove());
+  });
+
+  test('Updates the total duration of a looped timeline after a removal', () => {
+    const [ a, b ] = [{ x: 0 }, { x: 0 }];
+    const tl = createTimeline({ loop: 1, autoplay: false })
+    .add(a, { x: 100, duration: 1000 })
+    .add(b, { x: 100, duration: 1000 });
+    utils.remove(b, tl);
+    expect(tl.iterationDuration).to.equal(1000);
+    // The total duration stayed at 4000, so a seek to 2000 stopped in the middle of the second loop.
+    expect(tl.duration).to.equal(2000);
+  });
+
+  test('Updates the duration of a timeline after a removal', () => {
+    const [ a, b ] = [{ x: 0 }, { x: 0 }];
+    let completes = 0;
+    const tl = createTimeline({ autoplay: false, onComplete: () => completes++ })
+    .add(a, { x: 100, duration: 1000 })
+    .add(b, { x: 100, duration: 1000 });
+    utils.remove(b, tl);
+    tl.seek(1000);
+    expect(tl.duration).to.equal(1000);
+    expect(tl.completed).to.equal(true);
+    expect(completes).to.equal(1);
+  });
+
+  test('Keeps the duration of a call child after a removal', () => {
+    const [ a, b ] = [{ x: 0 }, { x: 0 }];
+    const tl = createTimeline({ autoplay: false })
+    .add(a, { x: 100, duration: 1000 })
+    .add(b, { x: 100, duration: 1000 })
+    .call(() => {}, 1500);
+    utils.remove(b, tl);
+    expect(tl.duration).to.equal(1500);
   });
 
   test('utils.remove(target)', () => {
@@ -509,4 +691,29 @@ suite('Utils', () => {
     expect(chain(5)).to.equal(50);
     expect(chain(50)).to.equal(100);
   });
+
+  test('Rounds values at standard and custom precisions', () => {
+    expect(utils.round(1.23456789, 4)).to.equal(1.2346);
+    expect(utils.round(1.23456789012345, 11)).to.equal(1.23456789012);
+    expect(utils.round(1.23456789012345, 12)).to.equal(1.234567890123);
+    expect(Object.is(utils.round(-0.0000000000001, 12), -0)).to.equal(true);
+    expect(utils.round(-1.23456789, 4)).to.equal(-1.2346);
+    expect(utils.round(1.23456789, -1)).to.equal(1.23456789);
+    expect(Object.is(utils.round(-0.00001, 4), -0)).to.equal(true);
+    expect(utils.round(1.5, 0)).to.equal(2);
+    expect(utils.round(1.2345e-22, 24)).to.equal(1.23e-22);
+    expect(utils.round(1.2, .5)).to.equal(4 / Math.sqrt(10));
+  });
+
+  test('Keeps the other transforms of a target updating after removing one of them from an animation with several targets', () => {
+    const [$first, $second] = utils.$('.target-class');
+    const animation = animate([$first, $second], { x: 100, y: 100, duration: 100, ease: 'linear', autoplay: false });
+    utils.remove($first, animation, 'y');
+    animation.seek(50);
+    expect(utils.get($first, 'x', false)).to.equal(50);
+    expect(utils.get($first, 'y', false)).to.equal(0);
+    expect(utils.get($second, 'y', false)).to.equal(50);
+    animation.revert();
+  });
+
 });
