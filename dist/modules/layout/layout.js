@@ -424,7 +424,8 @@ const recordNodeState = (node, $measure, computedStyle, skipMeasurements) => {
   node.measuredIsRemoved = node.measuredHasDisplayNone || node.measuredHasVisibilityHidden || parentNotRendered;
   node.measuredIsScalable = !skipMeasurements && isScalableElement($measure, computedStyle, computedTransforms);
   node.measuredFillsBox = node.measuredIsScalable && computedStyle.objectFit === 'fill';
-  // Check if element has adjacent text that would reflow when taken out of flow
+  // Check if element has adjacent text that would reflow when taken out of flow.
+  // Descendants inherit the exclusion since they reflow with their inlined ancestor.
   let hasAdjacentText = false;
   let s = $el.previousSibling;
   while (s && (s.nodeType === Node.COMMENT_NODE || (s.nodeType === Node.TEXT_NODE && !s.textContent.trim()))) s = s.previousSibling;
@@ -435,7 +436,7 @@ const recordNodeState = (node, $measure, computedStyle, skipMeasurements) => {
     while (s && (s.nodeType === Node.COMMENT_NODE || (s.nodeType === Node.TEXT_NODE && !s.textContent.trim()))) s = s.nextSibling;
     hasAdjacentText = s !== null && s.nodeType === Node.TEXT_NODE;
   }
-  node.isInlined = hasAdjacentText;
+  node.isInlined = hasAdjacentText || !!(parentNode && parentNode.isInlined);
 
   // Mute transforms (and transition to avoid triggering an animation) before the position calculation
   if (node.hasTransform && !skipMeasurements) {
