@@ -1000,7 +1000,7 @@ class LayoutSnapshot {
     this.rootNode = rootNode;
 
     const inRootNodeIds = new Set();
-    // Update index and total for inital timing calculation
+    // Update index and total for initial timing calculation
     let index = 0;
     const allNodeTargets = [];
     this.nodes.forEach((node) => { allNodeTargets.push(node.$el); });
@@ -1183,7 +1183,7 @@ export class AutoLayout {
     this.leaving = [];
     /** @type {Array<DOMTarget>} */
     this.entering = [];
-    // Record the current state as the old state to init the data attributes and allow imediate .animate()
+    // Record the current state as the old state to init the data attributes and allow immediate .animate()
     this.oldState.record();
     // And all layout transition muted during the record
     restoreLayoutTransition(this.transitionMuteStore);
@@ -1286,7 +1286,7 @@ export class AutoLayout {
         if (onComplete) onComplete(timeline);
         return;
       }
-      // Make sure to call .cancel() after restoreNodeInlineStyles(node); otehrwise the commited styles get reverted
+      // Make sure to call .cancel() after restoreNodeInlineStyles(node); otherwise the committed styles get reverted
       if (transformAnimation) transformAnimation.cancel();
       newState.forEachRootNode(node => {
         restoreNodeVisualState(node);
@@ -1398,7 +1398,7 @@ export class AutoLayout {
       const wasRemovedBefore = oldStateNode.measuredIsRemoved;
       const isRemovedNow = node.measuredIsRemoved;
 
-      // Recalculate postion relative to their parent for elements that have been moved
+      // Recalculate position relative to their parent for elements that have been moved
       if (!oldStateNode.measuredIsRemoved && !isRemovedNow && !hasNoOldState && (parentChanged || elementChanged)) {
         const oldAbsoluteLeft = oldStateNode.properties.left;
         const oldAbsoluteTop = oldStateNode.properties.top;

@@ -401,8 +401,8 @@ export class Timer extends Clock {
   init(internalRender = false) {
     this.fps = this._fps;
     this.speed = this._speed;
-    // Manually calling .init() on timelines should render all children intial state
-    // Forces all children to render once then render to 0 when reseted
+    // Manually calling .init() on timelines should render all children initial state
+    // Forces all children to render once then render to 0 when reset
     if (!internalRender && this._hasChildren) {
       tick(this, this._duration - this._delay, 1, ~~internalRender, tickModes.FORCE);
     }

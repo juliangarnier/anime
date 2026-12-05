@@ -64,7 +64,7 @@ const updateAdditive = () => {
     }
     lookupTween._toNumber = additiveValue;
   }
-  // TODO: Avoid polymorphism here, idealy the additive animation should be a regular animation with a higher priority in the render loop
+  // TODO: Avoid polymorphism here, ideally the additive animation should be a regular animation with a higher priority in the render loop
   render(animation, 1, 1, 0, tickModes.FORCE);
 }
 
