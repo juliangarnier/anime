@@ -192,7 +192,7 @@ createTimer({
 // The different layout tranform
 const transformLayout = {
   table: () => {
-    // The table view use CSS grid and has no special tranforms except for a selected element
+    // The table view use CSS grid and has no special transforms except for a selected element
     pointer.rotateX = 15;
     pointer.rotateY = 20;
     cards.forEach($el => {
@@ -257,7 +257,7 @@ const transformLayout = {
     });
   },
   random: () => {
-    // The table view use CSS grid and has no special tranforms except for a selected element
+    // The table view use CSS grid and has no special transforms except for a selected element
     pointer.rotateX = 15;
     pointer.rotateY = 20;
     utils.set(cards, { id: 'Periodic table cards scatter', x: () => utils.random(-500, 500), y: () => utils.random(-500, 500), z: () => utils.random(-500, 500)})

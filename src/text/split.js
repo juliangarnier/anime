@@ -71,7 +71,7 @@ let $splitTemplate = null;
  */
 const isSegmentWordLike = seg => {
   return seg.isWordLike ||
-         seg.segment === ' ' || // Consider spaces as words first, then handle them diffrently later
+         seg.segment === ' ' || // Consider spaces as words first, then handle them differently later
          isNum(+seg.segment);   // Safari doesn't considers numbers as words
 }
 
@@ -274,7 +274,7 @@ export class TextSplitter {
         handleSplit();
       }, 150);
     });
-    // Only declare the font ready promise when splitting by lines and not alreay split
+    // Only declare the font ready promise when splitting by lines and not already split
     if (this.lineTemplate && !this.ready) {
       doc.fonts.ready.then(handleSplit);
     } else {
