@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - ESM
- * @version v5.0.0
+ * @version v5.0.1
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -99,7 +99,7 @@ const makeTweakable = (type, name, fn) => function() {
 
 // The build writes the package version in place of the placeholder, the type stays a string.
 /** @type {string} */
-const version = '5.0.0';
+const version = '5.0.1';
 
 const globalVersions = { version, engine: null };
 

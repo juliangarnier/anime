@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - CJS
- * @version v5.0.0
+ * @version v5.0.1
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */

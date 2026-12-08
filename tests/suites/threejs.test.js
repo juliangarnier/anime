@@ -14,6 +14,11 @@ import {
   HemisphereLight,
   PerspectiveCamera,
   OrthographicCamera,
+  PlaneGeometry,
+  Raycaster,
+  Scene,
+  WebGLRenderer,
+  WebGLRenderTarget,
   Vector2,
   Vector3,
   Vector4,
@@ -65,6 +70,51 @@ const createInstanced = (count) => {
     new MeshBasicMaterial({ transparent: true }),
     count,
   );
+};
+
+/** @param {Boolean} matrixWorldAutoUpdate */
+const expectInstanceWritesDrawn = (matrixWorldAutoUpdate) => {
+  const renderer = new WebGLRenderer();
+  const target = new WebGLRenderTarget(1, 1);
+  renderer.setRenderTarget(target);
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 2);
+  camera.position.z = 1;
+  const pixel = new Uint8Array(4);
+  const draw = (scene) => {
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, 1, 1, pixel);
+    return pixel[0];
+  };
+  // three.js uploads the instance matrices before it calls onBeforeRender, a flush there drew each write one render late.
+  const instanced = new InstancedMesh(new PlaneGeometry(2, 2), new MeshBasicMaterial(), 1);
+  instanced.frustumCulled = false;
+  const instancedScene = new Scene().add(instanced);
+  instancedScene.matrixWorldAutoUpdate = matrixWorldAutoUpdate;
+  const [instance] = getInstances(instanced);
+  expect(draw(instancedScene)).to.equal(255);
+  instance.x = 5;
+  expect(draw(instancedScene)).to.equal(0);
+  instance.x = 0;
+  expect(draw(instancedScene)).to.equal(255);
+  instance.scale = 0;
+  expect(draw(instancedScene)).to.equal(0);
+  instance.scale = 1;
+  expect(draw(instancedScene)).to.equal(255);
+  const batched = new BatchedMesh(1, 4, 6, new MeshBasicMaterial());
+  batched.frustumCulled = false;
+  batched.perObjectFrustumCulled = false;
+  const id = batched.addInstance(batched.addGeometry(new PlaneGeometry(2, 2)));
+  const batchedScene = new Scene().add(batched);
+  batchedScene.matrixWorldAutoUpdate = matrixWorldAutoUpdate;
+  const batchedInstance = getInstances(batched)[id];
+  expect(draw(batchedScene)).to.equal(255);
+  batchedInstance.x = 5;
+  expect(draw(batchedScene)).to.equal(0);
+  batchedInstance.x = 0;
+  expect(draw(batchedScene)).to.equal(255);
+  target.dispose();
+  renderer.dispose();
+  renderer.forceContextLoss();
 };
 
 class Widget {
@@ -1107,7 +1157,7 @@ suite('Three.js adapter', () => {
     expect(zero.elements[10]).to.equal(0);
   });
 
-  test('Flushes instance writes via commitChanges and onBeforeRender, chains user handler', () => {
+  test('Flushes instance writes via commitChanges', () => {
     const mesh = createInstanced(1);
     const instances = getInstances(mesh);
     const v0 = mesh.instanceMatrix.version;
@@ -1118,19 +1168,40 @@ suite('Three.js adapter', () => {
     const m = new Matrix4();
     mesh.getMatrixAt(0, m);
     expect(m.elements[12]).to.equal(7);
-    const v1 = mesh.instanceMatrix.version;
-    instances[0].x = 11;
-    let userCalled = false;
-    mesh.onBeforeRender = () => { userCalled = true; };
-    mesh.onBeforeRender(null, null, null, null, null, null);
-    expect(mesh.instanceMatrix.version).to.be.greaterThan(v1);
-    expect(userCalled).to.equal(true);
-    const m2 = new Matrix4();
-    mesh.getMatrixAt(0, m2);
-    expect(m2.elements[12]).to.equal(11);
-    const fn = () => {};
-    mesh.onBeforeRender = fn;
-    expect(mesh.onBeforeRender).to.not.equal(fn);
+  });
+
+  test('Keeps the onBeforeRender assigned to an instanced mesh', () => {
+    const mesh = createInstanced(1);
+    getInstances(mesh);
+    const onBeforeRender = () => {};
+    mesh.onBeforeRender = onBeforeRender;
+    expect(mesh.onBeforeRender).to.equal(onBeforeRender);
+  });
+
+  test('Draws instance writes in the next render', () => {
+    expectInstanceWritesDrawn(true);
+  });
+
+  test('Draws instance writes in a scene without matrix updates', () => {
+    // Flushing in updateMatrixWorld gives 255 after each write, the renderer skips it here.
+    expectInstanceWritesDrawn(false);
+  });
+
+  test('Raycasts instance writes before a render', () => {
+    const raycaster = new Raycaster();
+    raycaster.setFromCamera(new Vector2(0.3, 0.2), new OrthographicCamera(-1, 1, 1, -1, 0, 2));
+    const instanced = new InstancedMesh(new PlaneGeometry(2, 2), new MeshBasicMaterial(), 1);
+    instanced.position.z = -1;
+    instanced.updateMatrixWorld();
+    const [instance] = getInstances(instanced);
+    instance.scale = 0;
+    const batched = new BatchedMesh(1, 4, 6, new MeshBasicMaterial());
+    const id = batched.addInstance(batched.addGeometry(new PlaneGeometry(2, 2)));
+    batched.position.z = -1;
+    batched.updateMatrixWorld();
+    getInstances(batched)[id].x = 5;
+    // Reading the matrices before the flush hits both meshes.
+    expect(raycaster.intersectObjects([instanced, batched]).length).to.equal(0);
   });
 
   test('Composes rotated matrix from instance rotation', () => {

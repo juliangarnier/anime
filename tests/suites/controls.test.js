@@ -828,6 +828,78 @@ suite('Controls', () => {
     expect(refreshedToWidth).to.equal(refreshedFromWidth + 100);
   });
 
+  test('Refresh relative from values against the target value', () => {
+    const target = { add: 12, subtract: 12, multiply: 12, unit: '12px' };
+    const animation1 = animate(target, {
+      add: [() => '+=1', 20],
+      subtract: [() => '-=1', 20],
+      multiply: { from: () => '*=2', to: 20 },
+      unit: [() => '+=2px', '20px'],
+      duration: 100,
+      autoplay: false
+    });
+    animation1.seek(0);
+    expect([target.add, target.subtract, target.multiply, target.unit]).to.deep.equal([13, 11, 24, '14px']);
+    animation1.seek(100);
+    animation1.refresh().seek(0);
+    // Ignoring the operators gives 1, 1, 2 and '2px'.
+    expect([target.add, target.subtract, target.multiply, target.unit]).to.deep.equal([21, 19, 40, '22px']);
+  });
+
+  test('Refresh a set of a relative function value', () => {
+    const target = { x: 12 };
+    const setter = utils.set(target, { x: () => '+=2' });
+    expect(target.x).to.equal(14);
+    setter.refresh();
+    // Ignoring the operator of the from value gives 4, applying it to both values gives 18.
+    expect(target.x).to.equal(16);
+    setter.seek(0);
+    // Keeping the target value as the from value gives 14.
+    expect(target.x).to.equal(16);
+  });
+
+  test('Refresh a set with one write', () => {
+    const writes = [];
+    let x = 0;
+    let value = 5;
+    const target = { get x() { return x; }, set x(v) { writes.push(v); x = v; } };
+    const setter = utils.set(target, { x: () => value });
+    value = 10;
+    writes.length = 0;
+    setter.refresh();
+    // Rendering the start before the end writes 10 twice.
+    expect(writes).to.deep.equal([10]);
+  });
+
+  test('Refresh a timeline without rendering a 0 ms child before its start', () => {
+    const target = { x: 0 };
+    let value = 5;
+    let updates = 0;
+    const tl = createTimeline({ autoplay: false })
+      .set(target, { x: () => value, onUpdate: () => updates++ }, 500);
+    tl.seek(0);
+    value = 10;
+    tl.refresh();
+    // Playing the child outside the timeline sets 10 and calls onUpdate at time 0.
+    expect([target.x, updates]).to.deep.equal([0, 0]);
+    tl.seek(600);
+    expect(target.x).to.equal(10);
+  });
+
+  test('Refresh a timeline 0 ms child that the playhead passed', () => {
+    const target = { x: 0 };
+    let value = 1;
+    let updates = 0;
+    const tl = createTimeline({ autoplay: false })
+      .add({ duration: 1000 })
+      .set(target, { x: () => value, onUpdate: () => updates++ }, 500);
+    tl.seek(800);
+    value = 2;
+    tl.refresh();
+    // Skipping every 0 ms child keeps 1 with no onUpdate call.
+    expect([target.x, updates]).to.deep.equal([2, 2]);
+  });
+
   test('Refresh a timeline', () => {
     const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
     $target.setAttribute('data-width', '128px');

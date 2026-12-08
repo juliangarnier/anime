@@ -153,6 +153,44 @@ suite('Utils', () => {
     expect(testObject.multipleValuesWithUnits).to.equal('40% 41px 42rem 43vh');
   });
 
+  test('Set relative values applies the operator once', () => {
+    const target = { add: 12, subtract: 12, multiply: 12, unit: '12px', fn: 12 };
+    utils.set(target, {
+      add: '+=2',
+      subtract: '-=2',
+      multiply: '*=2',
+      unit: '+=2px',
+      fn: () => '+=2',
+    });
+    // Applying the operator twice gives 16, 8, 48, '16px' and 16.
+    expect(target.add).to.equal(14);
+    expect(target.subtract).to.equal(10);
+    expect(target.multiply).to.equal(24);
+    expect(target.unit).to.equal('14px');
+    expect(target.fn).to.equal(14);
+  });
+
+  test('Set a function value calls it once for each target', () => {
+    const calls = [];
+    utils.set([{ x: 0 }, { x: 0 }], { x: (_, i) => { calls.push(i); return 5; } });
+    // Resolving the value for the start and the end calls it twice for each target.
+    expect(calls).to.deep.equal([0, 1]);
+  });
+
+  test('Set values in object form', () => {
+    const target = { x: 12, y: 12 };
+    // Reading the object as a value throws.
+    utils.set(target, { x: { to: '+=2' }, y: { from: 1, to: '+=2' } });
+    expect([target.x, target.y]).to.deep.equal([14, 3]);
+  });
+
+  test('Set relative CSS values applies the operator once', () => {
+    utils.set('#target-id', { width: 16 });
+    utils.set('#target-id', { width: '+=2' });
+    // Applying the operator twice gives '20px'.
+    expect(utils.get('#target-id', 'width')).to.equal('18px');
+  });
+
   test('Add child to linked list', () => {
     const parentList = {
       _head: null,

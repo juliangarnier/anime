@@ -271,10 +271,12 @@ export const decomposeRawValue = rawValue => {
  * @param {String|Number} value
  */
 export const setFromValue = (tween, value) => {
-  const { t, n, u, d } = decomposeRawValue(value);
+  const { t, n, u, o, d } = decomposeRawValue(value);
   // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
   if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(d[i]) ? 0 : d[i]);
-  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
+  // Apply a relative operator to the target value before the unit conversion like the constructor.
+  const number = o ? getRelativeValue(decomposeRawValue(getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType)).n, n, o) : n;
+  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), number, u, tween._unit, t, true) : number;
 }
 
 /**

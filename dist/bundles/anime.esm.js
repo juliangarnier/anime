@@ -1,6 +1,6 @@
 /**
  * Anime.js - ESM bundle
- * @version v5.0.0
+ * @version v5.0.1
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -924,7 +924,7 @@ const makeTweakable = (type, name, fn) => function() {
 
 // The build writes the package version in place of the placeholder, the type stays a string.
 /** @type {string} */
-const version = '5.0.0';
+const version = '5.0.1';
 
 const globalVersions = { version, engine: null };
 
@@ -1875,10 +1875,12 @@ const decomposeRawValue = rawValue => {
  * @param {String|Number} value
  */
 const setFromValue = (tween, value) => {
-  const { t, n, u, d } = decomposeRawValue(value);
+  const { t, n, u, o, d } = decomposeRawValue(value);
   // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
   if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(d[i]) ? 0 : d[i]);
-  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
+  // Apply a relative operator to the target value before the unit conversion like the constructor.
+  const number = o ? getRelativeValue(decomposeRawValue(getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType)).n, n, o) : n;
+  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), number, u, tween._unit, t, true) : number;
 };
 
 /**
@@ -4053,7 +4055,8 @@ const refreshTweens = animation => {
     const toFunc = tween._toFunc;
     const fromFunc = tween._fromFunc;
     // Treat noop as a literal start value so only a real _fromFunc runs again.
-    const hasFromFunc = fromFunc && fromFunc !== noop;
+    // Resolve a set value as a to value, its from value takes the result.
+    const hasFromFunc = fromFunc && fromFunc !== noop && fromFunc !== toFunc;
     if (toFunc || hasFromFunc) {
       // Set NaN so the tween writes its new values at the next render.
       tween._currentTime = NaN;
@@ -4079,11 +4082,16 @@ const refreshTweens = animation => {
         tween._strings = cloneArray(s);
         // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
         tween._toNumber = o ? getRelativeValue(tween._fromNumber, n, o) : n;
+        if (fromFunc === toFunc) {
+          tween._fromNumber = tween._toNumber;
+          tween._fromNumbers = cloneArray(tween._toNumbers);
+        }
       }
     }
   });
   // This forces setter animations to render once
-  if (animation._duration === minValue) animation.restart();
+  // Skip a child that the timeline has not reached, its timeline writes its values at its start.
+  if (animation._duration === minValue && !(animation.parent && animation._currentTime < 0)) animation.reset(true).resume();
 };
 
 class JSAnimation extends Timer {
@@ -4187,7 +4195,8 @@ class JSAnimation extends Timer {
           let firstToValue;
           let hasFirstFrameValues = false;
 
-          if (fastSet && !isPropValueArray) {
+          const isSetValue = fastSet && !isPropValueArray && !isObj(propValue);
+          if (isSetValue) {
             firstFromValue = firstToValue = propValue;
             hasFirstFrameValues = true;
           }
@@ -4304,11 +4313,13 @@ class JSAnimation extends Timer {
               const fromValue = isFirstFrameValues ? firstFromValue : isFromToArray ? tweenToValue[0] : tweenFromValue;
               const fromValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(fromValue, target, ti, tl, prevSiblingTween) : null;
               if (fromValueFunc) fromFunc = fromValueFunc;
-              ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposeRawValue(fromValueFunc ? fromValueFunc() : fromValue));
+              const resolvedFromValue = fromValueFunc ? fromValueFunc() : fromValue;
+              ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposeRawValue(resolvedFromValue));
               const toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
-              const toValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(toValue, target, ti, tl, prevSiblingTween) : null;
+              // Share the resolver of a set value, so refresh resolves the value once for both ends.
+              const toValueFunc = isSetValue ? fromValueFunc : isFirstFrameValues || isFromToArray ? getValueResolver(toValue, target, ti, tl, prevSiblingTween) : null;
               if (toValueFunc) toFunc = toValueFunc;
-              ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(toValueFunc ? toValueFunc() : toValue));
+              ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(isSetValue ? resolvedFromValue : toValueFunc ? toValueFunc() : toValue));
               // Needed to force an inline style registration
               // Capture originalValue only once so later keyframes do not replace the value used for restoration.
               const originalValue = prevTween ? undefined : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
@@ -4367,7 +4378,8 @@ class JSAnimation extends Timer {
             }
 
             if (toOperator) {
-              toNumber = getRelativeValue(fromNumber, toNumber, toOperator);
+              // A set value is its own from value, so its operator applies once.
+              toNumber = isSetValue ? fromNumber : getRelativeValue(fromNumber, toNumber, toOperator);
             }
 
             // Values homogenization in cases of type difference between "from" and "to"

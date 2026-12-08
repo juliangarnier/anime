@@ -99,11 +99,8 @@ declare class InstanceBinding {
     hasSetColor: boolean;
     hasSetVisible: boolean;
     hasGetVisible: boolean;
-    /** @type {Object3D['onBeforeRender'] | null} */
-    userOnBeforeRender: Object3D["onBeforeRender"] | null;
     allocateComposed(): void;
     flush(): void;
 }
 import { Color } from 'three';
-import type { Object3D } from 'three';
 export {};
