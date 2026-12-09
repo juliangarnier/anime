@@ -8,6 +8,6 @@
       "animejs-4.5.0/*": ["../dist/modules/*/index.d.ts"]
     }
   },
-  "include": ["**/*.js"],
+  "include": ["**/*.js", "types/**/*.ts"],
   "exclude": ["run.js", "suites/node.test.js", "suites/build.test.js", "playground/assets/**", "results/**"]
 }
