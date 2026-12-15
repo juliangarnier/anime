@@ -378,6 +378,28 @@ suite('Stagger', () => {
     }
   });
 
+  test('Distributes finite range values along an axis from the last element', () => {
+    const targets = [0, 1, 2].map(() => ({ x: 0 }));
+    const forward = stagger([100, 500], { grid: [3, 1], axis: 'x', from: 'last' });
+    const reversed = stagger([100, 500], { grid: [3, 1], axis: 'x', from: 'last', reversed: true });
+    expect(targets.map((t, i) => forward(t, i, targets))).to.deep.equal([-300, -100, 100]);
+    expect(targets.map((t, i) => reversed(t, i, targets))).to.deep.equal([500, 300, 100]);
+  });
+
+  test('Eases signed stagger distances along an axis from the last element', () => {
+    const targets = [0, 1, 2, 3, 4].map(() => ({ x: 0 }));
+    const eased = stagger(10, { grid: [5, 1], axis: 'x', from: 'last', ease: 'inOutQuad' });
+    expect(targets.map((t, i) => eased(t, i, targets))).to.deep.equal([-40, -35, -20, -5, 0]);
+  });
+
+  test('Keeps jitter magnitude within bounds along a signed axis', () => {
+    const targets = [0, 1, 2].map(() => ({ x: 0 }));
+    const fn = stagger(0, { grid: [3, 1], axis: 'x', from: 'last', jitter: [10, 20], seed: 1 });
+    for (let i = 0; i < targets.length; i++) {
+      expect(Math.abs(fn(targets[i], i, targets))).to.be.within(10, 20);
+    }
+  });
+
   test('Staggers from an [x, y] origin in a grid', () => {
     const animation = animate('#grid div', {
       scale: [1, 0],

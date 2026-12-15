@@ -11463,12 +11463,16 @@ const staggerFactory = (val, params = {}) => {
           }
         }
       }
-      maxValue = values[0];
-      for (let k = 1; k < total; k++) if (values[k] > maxValue) maxValue = values[k];
+      // Axis distances are signed, so normalize by the largest absolute distance to avoid dividing by 0.
+      maxValue = abs(values[0]);
+      for (let k = 1; k < total; k++) {
+        const distance = abs(values[k]);
+        if (distance > maxValue) maxValue = distance;
+      }
       if (staggerEase || reversed) {
         for (let k = 0; k < total; k++) {
           let v = values[k];
-          if (staggerEase) v = staggerEase(v / maxValue) * maxValue;
+          if (staggerEase && maxValue) v = (v < 0 ? -1 : 1) * staggerEase(abs(v) / maxValue) * maxValue;
           if (reversed) v = axis ? -v : abs(maxValue - v);
           values[k] = v;
         }
@@ -11479,7 +11483,7 @@ const staggerFactory = (val, params = {}) => {
       }
       if (fromRandom) values = shuffle(values, rng);
     }
-    const spacing = isRange ? (val2 - val1) / maxValue : val1;
+    const spacing = isRange ? (maxValue ? (val2 - val1) / maxValue : 0) : val1;
     if (isUnd(cachedOffset)) {
       // Add the timeline position after the rounding, so a stagger after the end of a timeline starts at that end.
       const fromTimeline = tl && !isNum(params.start);
@@ -11491,7 +11495,7 @@ const staggerFactory = (val, params = {}) => {
     /** @type {String|Number} */
     let output = cachedOffset + ((spacing * round$1(values[staggerIndex], 2)) || 0);
     if (hasJitter) {
-      const progress = maxValue ? values[staggerIndex] / maxValue : 0;
+      const progress = maxValue ? abs(values[staggerIndex]) / maxValue : 0;
       const jitterMagnitude = jitterStart + (jitterEnd - jitterStart) * progress;
       output = /** @type {Number} */(output) + jitterSamples[staggerIndex] * jitterMagnitude;
     }
