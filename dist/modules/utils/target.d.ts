@@ -111,7 +111,7 @@ export function get(targetSelector: DOMTargetsParam, propName: string, unit: str
  */
 export function get(targetSelector: TargetsParam, propName: string, unit: boolean): number;
 export { registerTargets as $ };
-export function set(targets: TargetsParam, parameters: AnimationParams): JSAnimation;
+export function set(targets: TargetsParam, parameters: SetParams): JSAnimation;
 export function remove(targets: TargetsParam, renderable?: Renderable | WAAPIAnimation, propertyName?: string): TargetsArray;
 export { cleanInlineStyles } from "../core/styles.js";
 import type { DOMTargetSelector } from '../types/index.js';
@@ -119,7 +119,7 @@ import type { JSTargetsParam } from '../types/index.js';
 import type { DOMTargetsParam } from '../types/index.js';
 import type { TargetsParam } from '../types/index.js';
 import { registerTargets } from '../core/targets.js';
-import type { AnimationParams } from '../types/index.js';
+import type { SetParams } from '../types/index.js';
 import { JSAnimation } from '../animation/animation.js';
 import type { Renderable } from '../types/index.js';
 import type { WAAPIAnimation } from '../waapi/waapi.js';

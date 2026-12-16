@@ -184,11 +184,41 @@ suite('Utils', () => {
     expect([target.x, target.y]).to.deep.equal([14, 3]);
   });
 
+  test('Set booleans as booleans on objects and attributes, CSS keeps 1 and 0', () => {
+    const target = { on: false, off: true };
+    const [ $target ] = utils.$('#target-id');
+    utils.set(target, { on: true, off: false });
+    utils.set($target, { 'aria-pressed': true, '--on': true });
+    // Before 5.1.0 the object read 1 and 0 and the attribute '1'.
+    expect([target.on, target.off]).to.deep.equal([true, false]);
+    expect($target.getAttribute('aria-pressed')).to.equal('true');
+    // CSS has no boolean, a variable stays usable in calc().
+    expect($target.style.getPropertyValue('--on')).to.equal('1');
+    $target.removeAttribute('aria-pressed');
+    $target.style.removeProperty('--on');
+  });
+
+  test('Set values that carry metadata keys sets their to', () => {
+    const target = { count: 0, quality: 'low' };
+    utils.set(target, { count: { to: 80, min: 1, max: 200, step: 1 }, quality: { to: 'high', options: ['low', 'high'] } });
+    // The other keys are metadata for an editor, the target gets the plain values.
+    expect([target.count, target.quality]).to.deep.equal([80, 'high']);
+  });
+
   test('Set relative CSS values applies the operator once', () => {
     utils.set('#target-id', { width: 16 });
     utils.set('#target-id', { width: '+=2' });
     // Applying the operator twice gives '20px'.
     expect(utils.get('#target-id', 'width')).to.equal('18px');
+  });
+
+  test('Set a value with fewer numbers than the current value', () => {
+    const target = { points: '1 2 3 4' };
+    const setter = utils.set(target, { points: '10 20' });
+    // Reading the start value from the target fills the set value to '10 20 0 0'.
+    expect(target.points).to.equal('10 20');
+    setter.seek(0);
+    expect(target.points).to.equal('10 20');
   });
 
   test('Add child to linked list', () => {

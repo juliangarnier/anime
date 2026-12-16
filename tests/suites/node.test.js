@@ -252,28 +252,47 @@ suite('Node tests', () => {
 
   });
 
-  test('test if the engine.update() function can be optimized', resolve => {
-
-    // First test a normal run
-
-    for (let i = 0; i < totalInstances; i++) {
-      animate(targets[i], {
-        prop: Math.random(),
-        delay: Math.random() * 1.5,
-        duration: Math.random() * 100,
-        loopDelay: Math.random() * 3,
-        frameRate: Math.random() * 10,
-      });
-      createTimer({
-        duration: Math.random() * 100,
-        frameRate: Math.random() * 10,
-      });
+  test('test if the engine.update() function can be optimized', () => {
+    const defaultLoop = engine.useDefaultMainLoop;
+    engine.pause();
+    engine.useDefaultMainLoop = false;
+    const tickables = [];
+    try {
+      for (let i = 0; i < totalInstances; i++) {
+        // One tickable out of two completes in the first 100 ms, the other plays for the whole test.
+        const duration = i % 2 ? i % 100 : 10000;
+        tickables.push(animate(targets[i], {
+          prop: i / totalInstances,
+          delay: (i % 4) * .5,
+          duration,
+          loopDelay: i % 3,
+          frameRate: 1 + i % 10,
+        }), createTimer({
+          duration,
+          frameRate: 1 + i % 10,
+        }));
+      }
+      const startTime = performance.now();
+      // @ts-ignore
+      %PrepareFunctionForOptimization(engine.update);
+      // The short tickables complete and leave the engine in the first frames, so V8 has the types of each path of the update.
+      for (let time = 16; time <= 2000; time += 16) engine.update(startTime + time);
+      // @ts-ignore
+      %OptimizeFunctionOnNextCall(engine.update);
+      engine.update(startTime + 2016);
+      const optimizedStatus = getOptimizationStatus(engine.update);
+      // The optimized flag.
+      expect(optimizedStatus & (1 << 4)).to.equal(1 << 4);
+      // Read the status after each frame, V8 can optimize the function again some frames after a deoptimization.
+      for (let time = 2032; time <= 4000; time += 16) {
+        engine.update(startTime + time);
+        expect(getOptimizationStatus(engine.update)).to.equal(optimizedStatus);
+      }
+    } finally {
+      tickables.forEach(tickable => tickable.cancel());
+      engine.useDefaultMainLoop = defaultLoop;
+      engine.resume();
     }
-
-    setTimeout(() => {
-      expect(getOptimizationStatus(engine.update)).to.equal(49);
-      resolve();
-    }, 200)
   });
 
   test('test if engine has fast properties', () => {

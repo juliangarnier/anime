@@ -2,13 +2,14 @@ import {
   expect,
   getChildAtIndex,
   getTweenDelay,
+  withManualLoop,
 } from '../utils.js';
 
 import {
   testObject,
 } from '../setup.js';
 
-import { animate, createTimeline, createTimer, utils } from '../../dist/modules/index.js';
+import { animate, createTimeline, createTimer, engine, utils } from '../../dist/modules/index.js';
 import { minValue } from '../../dist/modules/core/consts.js';
 
 suite('Parameters', () => {
@@ -51,73 +52,68 @@ suite('Parameters', () => {
   });
 
   test('frameRate', () => {
-    let resolved = false;
-    animate(testObject, {
-      plainValue: [0, 100],
-      frameRate: 1,
-      duration: 10000,
-      ease: 'linear',
-      onUpdate: (animation) => {
-        if (animation.progress >= .05 && !resolved) {
-          resolved = true;
-          expect(testObject.plainValue).to.be.closeTo(0, 2);
-        }
-      }
+    withManualLoop(frame => {
+      /** @type {Array<Array<Number>>} */
+      const updates = [];
+      const animation = animate(testObject, {
+        plainValue: [0, 100],
+        frameRate: 1,
+        duration: 10000,
+        ease: 'linear',
+        onUpdate: self => updates.push([self.currentTime, utils.round(testObject.plainValue, 6)]),
+      });
+      // Without the frame rate, each of these 20 frames calls onUpdate.
+      for (let time = 100; time <= 2000; time += 100) frame(animation, time);
+      // One update per second, the value is the time divided by 100.
+      expect(updates).to.deep.equal([[1000, 10], [2000, 20]]);
+      animation.cancel();
     });
   });
 
-  test('playbackRate on Animation', resolve => {
-    animate(testObject, {
-      plainValue: [0, 100],
-      playbackRate: .5,
-      duration: 100,
-      ease: 'linear',
+  test('playbackRate on Animation', () => {
+    withManualLoop(frame => {
+      const animation = animate(testObject, {
+        plainValue: [0, 100],
+        playbackRate: .5,
+        duration: 100,
+        ease: 'linear',
+      });
+      frame(animation, 100);
+      expect(testObject.plainValue).to.be.closeTo(50, 1e-6);
+      animation.cancel();
     });
-
-    createTimer({
-      duration: 100,
-      onComplete: () => {
-        expect(testObject.plainValue).to.be.closeTo(50, 10);
-        resolve();
-      }
-    })
   });
 
-  test('playbackRate on Timeline', resolve => {
-    createTimeline({
-      playbackRate: .5,
-    })
-    .add(testObject, {
-      plainValue: [0, 100],
-      playbackRate: .5,
-      duration: 100,
-      ease: 'linear',
+  test('playbackRate on Timeline', () => {
+    withManualLoop(frame => {
+      const timeline = createTimeline({
+        playbackRate: .5,
+      })
+      .add(testObject, {
+        plainValue: [0, 100],
+        playbackRate: .5,
+        duration: 100,
+        ease: 'linear',
+      });
+      frame(timeline, 100);
+      expect(testObject.plainValue).to.be.closeTo(25, 1e-6);
+      timeline.cancel();
     });
-
-    createTimer({
-      duration: 100,
-      onComplete: () => {
-        expect(testObject.plainValue).to.be.closeTo(25, 10);
-        resolve();
-      }
-    })
   });
 
-  test('playbackEase on Animation', resolve => {
-    animate(testObject, {
-      plainValue: [0, 100],
-      playbackEase: 'outQuad',
-      duration: 100,
-      ease: 'linear',
+  test('playbackEase on Animation', () => {
+    withManualLoop(frame => {
+      const animation = animate(testObject, {
+        plainValue: [0, 100],
+        playbackEase: 'outQuad',
+        duration: 100,
+        ease: 'linear',
+      });
+      frame(animation, 50);
+      // outQuad of .5 is .75.
+      expect(testObject.plainValue).to.be.closeTo(75, 1e-6);
+      animation.cancel();
     });
-
-    createTimer({
-      duration: 50,
-      onComplete: () => {
-        expect(testObject.plainValue).to.be.closeTo(80, 10);
-        resolve();
-      }
-    })
   });
 
   test('playbackEase keeps the start value of an animation during its delay', () => {
@@ -129,53 +125,41 @@ suite('Parameters', () => {
     expect(testObject.plainValue).to.equal(100);
   });
 
-  test('playbackRate on Timeline', resolve => {
-    createTimeline({
-      playbackEase: 'outQuad',
-    })
-    .add(testObject, {
-      plainValue: [0, 100],
-      playbackEase: 'outQuad',
-      duration: 100,
-      ease: 'linear',
+  test('playbackEase on Timeline', () => {
+    withManualLoop(frame => {
+      const timeline = createTimeline({
+        playbackEase: 'outQuad',
+      })
+      .add(testObject, {
+        plainValue: [0, 100],
+        playbackEase: 'outQuad',
+        duration: 100,
+        ease: 'linear',
+      });
+      frame(timeline, 50);
+      // outQuad of .5 is .75, and outQuad of .75 is .9375.
+      expect(testObject.plainValue).to.be.closeTo(93.75, 1e-6);
+      timeline.cancel();
     });
-
-    createTimer({
-      duration: 50,
-      onComplete: () => {
-        expect(testObject.plainValue).to.be.closeTo(95, 10);
-        resolve();
-      }
-    })
   });
 
-  test('delay', resolve => {
-    const animation1 = animate(testObject, {
-      plainValue: [0, 100],
-      delay: 100,
-      duration: 100,
-    });
-
-    createTimer({
-      duration: 50,
-      onComplete: () => {
-        expect(animation1.currentTime).to.be.closeTo(-40, 20);
-      }
-    });
-
-    createTimer({
-      duration: 150,
-      onComplete: () => {
-        expect(animation1.currentTime).to.be.closeTo(50, 20);
-      }
-    });
-
-    createTimer({
-      duration: 200,
-      onComplete: () => {
-        expect(animation1.currentTime).to.equal(100);
-        resolve();
-      }
+  test('delay', () => {
+    withManualLoop(() => {
+      const start = performance.now();
+      const animation1 = animate(testObject, {
+        plainValue: [0, 100],
+        delay: 100,
+        duration: 100,
+      });
+      const end = performance.now();
+      // Count the frames from the host time of the call. A play starts the clock of the animation 12 ms early, see Timer.resume(), so a frame 16 ms before the end of the delay still comes before it.
+      // The clock of the animation counts from the end of its delay.
+      engine.update(start + 84);
+      expect(animation1.currentTime).to.be.below(0);
+      expect(testObject.plainValue).to.equal(0);
+      engine.update(end + 200);
+      expect(animation1.currentTime).to.equal(100);
+      expect(animation1.completed).to.equal(true);
     });
   });
 
@@ -226,41 +210,35 @@ suite('Parameters', () => {
     expect(targetEl.style.transform).to.equal('translate(66.7px, 134.69px) rotate(302.4deg)');
   });
 
-  test('Specific property parameters on transforms values when last transform value update after everything else', resolve => {
+  test('Specific property parameters on transforms values when last transform value update after everything else', () => {
     /** @type {HTMLElement} */
     const targetEl = document.querySelector('#target-id');
-    const animation = animate(targetEl, {
-      translateX: {
-        to: 250,
-        duration: 400,
-        ease: 'linear'
-      },
-      rotate: {
-        to: 360,
-        duration: 900,
-        ease: 'linear'
-      },
-      scale: {
-        to: 2,
-        duration: 800,
-        delay: 400,
-        ease: 'inOutQuart'
-      },
-      delay: 100 // All properties except 'scale' inherit 250ms delay
-    });
+    withManualLoop(frame => {
+      const animation = animate(targetEl, {
+        translateX: {
+          to: 250,
+          duration: 400,
+          ease: 'linear'
+        },
+        rotate: {
+          to: 360,
+          duration: 900,
+          ease: 'linear'
+        },
+        scale: {
+          to: 2,
+          duration: 800,
+          delay: 400,
+          ease: 'inOutQuart'
+        },
+        delay: 100 // All properties except 'scale' inherit 250ms delay
+      });
 
-    createTimer({
-      duration: 200,
-      onComplete: () => {
-        const transformString = targetEl.style.transform;
-        const transformValues = transformString.match(/(?:\d*\.)?\d+/g);
-        expect(parseFloat(transformValues[0])).to.be.closeTo(65, 10);
-        expect(parseFloat(transformValues[1])).to.be.closeTo(40, 10);
-        expect(parseFloat(transformValues[2])).to.be.closeTo(1, 1);
-        animation.pause();
-        resolve();
-      }
-    })
+      frame(animation, 100);
+      // 100 ms of the 400 ms to 250, 100 ms of the 900 ms to 360, and scale 300 ms before the end of its delay.
+      expect(targetEl.style.transform).to.equal('translateX(62.5px) rotate(40deg) scale(1)');
+      animation.cancel();
+    });
   });
 
   test('0 duration animation', () => {

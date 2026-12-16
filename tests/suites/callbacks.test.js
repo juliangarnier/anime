@@ -1,5 +1,6 @@
 import {
   expect,
+  withManualLoop,
 } from '../utils.js';
 
 import {
@@ -9,6 +10,8 @@ import {
   Timeline,
   utils,
 } from '../../dist/modules/index.js';
+
+/** @import { Timer } from '../../dist/modules/index.js' */
 
 function setupAnimationCallBack(callbackName, callbackFunc) {
   const parameters = {
@@ -171,49 +174,50 @@ suite('Callbacks', () => {
     expect(tlAnim2CallbackCheck).to.equal(1);
   });
 
-  test('onBegin and onComplete on delayed timeline', resolve => {
+  test('onBegin and onComplete on delayed timeline', () => {
     let tlBeginCheck = 0;
     let tlCompleteCheck = 0;
     let tlAnim1BeginCheck = 0;
     let tlAnim1CompleteCheck = 0;
 
-    const startTime = new Date().getTime();
+    withManualLoop(frame => {
+      const tl = createTimeline({
+        delay: 1000,
+        loop: 1,
+        autoplay: false,
+        onBegin: () => { tlBeginCheck += 1; },
+        onComplete: () => { tlCompleteCheck += 1; },
+      })
+      .add('#target-id', {
+        x: 100,
+        duration: 0,
+        onBegin: () => { tlAnim1BeginCheck += 1; },
+        onComplete: () => { tlAnim1CompleteCheck += 1; },
+      })
+      .init();
 
-    const tl = createTimeline({
-      delay: 1000,
-      loop: 1,
-      autoplay: false,
-      onBegin: () => { tlBeginCheck += 1; },
-      onComplete: () => {
-        const endTime = new Date().getTime();
-        tlCompleteCheck += 1;
-        // Using a range between 50 and 100 instead of 75 because of time calculation inconsistencies
-        expect(endTime - startTime).to.be.above(50);
-        expect(endTime - startTime).to.be.below(100);
-        expect(tlBeginCheck).to.equal(1);
-        expect(tlCompleteCheck).to.equal(1);
-        // The child begins and completes once per loop.
-        expect(tlAnim1BeginCheck).to.equal(2);
-        expect(tlAnim1CompleteCheck).to.equal(2);
-        resolve();
-      },
-    })
-    .add('#target-id', {
-      x: 100,
-      duration: 0,
-      onBegin: () => { tlAnim1BeginCheck += 1; },
-      onComplete: () => { tlAnim1CompleteCheck += 1; },
-    })
-    .init();
+      tl.seek(-75);
 
-    tl.seek(-75);
+      expect(tlBeginCheck).to.equal(0);
+      expect(tlCompleteCheck).to.equal(0);
+      expect(tlAnim1BeginCheck).to.equal(0);
+      expect(tlAnim1CompleteCheck).to.equal(0);
 
-    expect(tlBeginCheck).to.equal(0);
-    expect(tlCompleteCheck).to.equal(0);
-    expect(tlAnim1BeginCheck).to.equal(0);
-    expect(tlAnim1CompleteCheck).to.equal(0);
+      tl.play();
 
-    tl.play();
+      frame(tl, -16);
+      expect(tlBeginCheck).to.equal(0);
+      expect(tlCompleteCheck).to.equal(0);
+      expect(tlAnim1BeginCheck).to.equal(0);
+      expect(tlAnim1CompleteCheck).to.equal(0);
+
+      frame(tl, 16);
+      expect(tlBeginCheck).to.equal(1);
+      expect(tlCompleteCheck).to.equal(1);
+      // The child begins and completes once per loop.
+      expect(tlAnim1BeginCheck).to.equal(2);
+      expect(tlAnim1CompleteCheck).to.equal(2);
+    });
   });
 
   test('onComplete on animation', () => {

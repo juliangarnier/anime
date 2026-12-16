@@ -2,6 +2,7 @@ import {
   expect,
   getChildAtIndex,
   forEachChildren,
+  withManualLoop,
 } from '../utils.js';
 
 import {
@@ -11,6 +12,7 @@ import {
 import {
   animate,
   createTimer,
+  engine,
   utils,
 } from '../../dist/modules/index.js';
 
@@ -283,24 +285,21 @@ suite('Animations', () => {
     });
   });
 
-  test('Animations should have advanced by one frame imediatly after beeing played', resolve => {
-    const anim1 = animate('.target-class', {
-      frameRate: 60,
-      opacity: [0, 1],
-      duration: 300,
-      autoplay: false,
-    });
-
-    anim1.play();
-
-    createTimer({
-      duration: 1,
-      onComplete: () => {
-        expect(anim1.currentTime).to.be.at.least(16);
-        expect(anim1.currentTime).to.be.below(33);
-        anim1.pause();
-        resolve();
-      }
+  test('Animations should have advanced by one frame imediatly after beeing played', () => {
+    withManualLoop(() => {
+      const anim1 = animate('.target-class', {
+        frameRate: 60,
+        opacity: [0, 1],
+        duration: 300,
+        autoplay: false,
+      });
+      const timeBeforePlay = performance.now();
+      anim1.play();
+      const timeAfterPlay = performance.now();
+      engine.update(timeBeforePlay + 16);
+      // The first frame, 16 ms after the play, adds its time to the 12 ms that a start gives, less the time the play took.
+      expect(anim1.currentTime).to.be.within(28 - (timeAfterPlay - timeBeforePlay) - 1e-3, 28);
+      anim1.cancel();
     });
   });
 

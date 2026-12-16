@@ -62,7 +62,7 @@ export { registerTargets as $ };
  *   TargetsParam,
  *   DOMTarget,
  *   Target,
- *   AnimationParams,
+ *   SetParams,
  *   TargetsArray,
  * } from '../types/index.js'
 */
@@ -135,7 +135,7 @@ export function get(targetSelector, propName, unit) {
 
 /**
  * @param  {TargetsParam} targets
- * @param  {AnimationParams} parameters
+ * @param  {SetParams} parameters
  * @return {JSAnimation}
  */
 export const set = (targets, parameters) => {

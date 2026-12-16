@@ -1,1 +1,1 @@
-export { eases } from "./parser.js";
+export { eases, parseEaseString } from "./parser.js";

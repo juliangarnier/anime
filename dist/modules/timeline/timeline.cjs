@@ -1,6 +1,6 @@
 /**
  * Anime.js - timeline - CJS
- * @version v5.0.1
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -30,6 +30,7 @@ var composition$1 = require('./composition.cjs');
  *   Tickable,
  *   TimerParams,
  *   AnimationParams,
+ *   SetParams,
  *   Target,
  *   TimelineParams,
  *   TimelineMarkerParams,
@@ -365,7 +366,7 @@ class Timeline extends timer.Timer {
 
   /**
    * @param  {TargetsParam} targets
-   * @param  {AnimationParams} parameters
+   * @param  {SetParams} parameters
    * @param  {TimelinePosition|StaggerFunction<Number|String>|TweakRegister} [position]
    * @return {this}
    */

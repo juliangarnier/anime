@@ -728,9 +728,9 @@ suite('Three.js adapter', () => {
     const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial({ wireframe: false }));
     expect(resolveAdapterEntry(mesh, 'wireframe')).to.not.equal(null);
     utils.set(mesh, { wireframe: true });
-    expect(mesh.material.wireframe).to.equal(1);
+    expect(mesh.material.wireframe).to.equal(true);
     utils.set(mesh, { wireframe: false });
-    expect(mesh.material.wireframe).to.equal(0);
+    expect(mesh.material.wireframe).to.equal(false);
   });
 
   test('Writes mesh material props to every entry in array', () => {
@@ -932,9 +932,9 @@ suite('Three.js adapter', () => {
   test('Routes utils.set bool UniformNode via OBJECT fallthrough', () => {
     const u = uniform(false);
     utils.set(u, { value: true });
-    expect(u.value).to.equal(1);
+    expect(u.value).to.equal(true);
     utils.set(u, { value: false });
-    expect(u.value).to.equal(0);
+    expect(u.value).to.equal(false);
   });
 
   test('Animates color UniformNode via color', () => {
@@ -981,9 +981,9 @@ suite('Three.js adapter', () => {
     const mat = makeNodeMaterial();
     expect(resolveAdapterEntry(mat, 'flagNode')).to.not.equal(null);
     utils.set(mat, { flagNode: true });
-    expect(mat.flagNode.value).to.equal(1);
+    expect(mat.flagNode.value).to.equal(true);
     utils.set(mat, { flagNode: false });
-    expect(mat.flagNode.value).to.equal(0);
+    expect(mat.flagNode.value).to.equal(false);
   });
 
   test('Animates NodeMaterial color slot from hex via colorNode value', () => {

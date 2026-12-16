@@ -1,4 +1,4 @@
-import { animate, createTimer, createTimeline, createDraggable, engine, JSAnimation, Timeline, Timer, waapi, WAAPIAnimation, spring, Spring, createLayout, utils } from '../dist/modules/index.js';
+import { animate, createTimer, createTimeline, createDraggable, engine, JSAnimation, Timeline, Timer, waapi, WAAPIAnimation, spring, Spring, createLayout, utils, parseEaseString, eases } from '../dist/modules/index.js';
 import { composeComplexValue } from '../dist/modules/core/values.js';
 import { threeAdapter, getInstances } from '../dist/modules/adapters/three/index.js';
 import type { Tween } from '../dist/modules/types/index.js';
@@ -56,6 +56,20 @@ createTimer({ muted: () => true });
 createTimeline({ muted: () => true });
 // @ts-expect-error Default muting accepts no function.
 createTimeline({ defaults: { muted: () => true } });
+// A set value can carry the widget metadata of an editor, and a boolean stays a boolean.
+utils.set({ count: 0, speed: 0, quality: '', on: false }, {
+  count: { to: 80, min: 1, max: 200, step: 1 },
+  speed: { to: .5, min: 0, max: 2, step: .01 },
+  quality: { to: 'high', options: ['low', 'high'] },
+  on: true,
+});
+createTimeline().set({ count: 0 }, { count: { to: 80, min: 1, max: 200 } });
+// A tween value can be a boolean.
+animate({ on: false }, { on: [false, true] });
+// @ts-expect-error The result of a function value is no boolean.
+animate({ on: false }, { on: { to: () => true } });
+// @ts-expect-error Set metadata is a number.
+utils.set({ count: 0 }, { count: { to: 80, min: '1' } });
 createTimer({ muted: true });
 createTimeline({ muted: true, defaults: { muted: false } })
   .add({ x: 0 }, { x: { to: 100, muted: true } })
@@ -208,6 +222,10 @@ spring({
     self.targets;
   },
 });
+
+const parsedEase: (t: number) => number = parseEaseString('out(3)');
+// @ts-expect-error The parser takes an ease string, not an easing function.
+parseEaseString(eases.outQuad);
 
 // @ts-expect-error Layout definitions do not support muting.
 createLayout(document.createElement('div'), { muted: true });

@@ -1,6 +1,6 @@
 /**
  * Anime.js - easings - CJS
- * @version v5.0.1
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -24,3 +24,4 @@ exports.Spring = index.Spring;
 exports.createSpring = index.createSpring;
 exports.spring = index.spring;
 exports.eases = parser.eases;
+exports.parseEaseString = parser.parseEaseString;

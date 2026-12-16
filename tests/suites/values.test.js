@@ -88,6 +88,44 @@ suite('Values', () => {
     animation.pause();
   });
 
+  test('A boolean value flips at half of its tween', () => {
+    const target = { on: false };
+    const animation = animate(target, { on: true, duration: 100, ease: 'linear', autoplay: false });
+    animation.seek(49);
+    // Before 5.1.0 the value read 0.49 here and 1 at the end.
+    expect(target.on).to.equal(false);
+    animation.seek(50);
+    expect(target.on).to.equal(true);
+    animation.seek(100);
+    expect(target.on).to.equal(true);
+  });
+
+  test('A boolean from to array flips at half of its tween', () => {
+    const target = { on: false };
+    const animation = animate(target, { on: [false, true], duration: 100, ease: 'linear', autoplay: false });
+    animation.seek(40);
+    // The array form read 0.4 here.
+    expect(target.on).to.equal(false);
+    animation.seek(60);
+    expect(target.on).to.equal(true);
+  });
+
+  test('A function value that returns a boolean animates numbers', () => {
+    const target = { on: false, off: true };
+    const animation = animate(target, {
+      on: () => true,
+      off: () => false,
+      duration: 100,
+      ease: 'linear',
+      autoplay: false,
+    });
+    animation.seek(40);
+    // A function result is a number, as in 5.0. Kept as booleans, these read false and true here.
+    expect([target.on, target.off]).to.deep.equal([.4, .6]);
+    animation.seek(100);
+    expect([target.on, target.off]).to.deep.equal([1, 0]);
+  });
+
   test('Number type values from strings', () => {
     const animation = animate(numberTypeTestTarget, {
       number: '42',
@@ -359,6 +397,48 @@ suite('Values', () => {
     expect(getChildAtIndex(animation, 0)._toNumber).to.equal(100);
 
     expect($targets[0].style.width).to.equal('100px');
+  });
+
+  test('Sets a number on a property with an inline auto value', () => {
+    const $target = document.createElement('div');
+    $target.style.height = 'auto';
+    document.body.appendChild($target);
+    try {
+      utils.set($target, { height: 200 });
+      // Correct 200px, broken auto because the inline auto read as a unitless 0 and the browser rejected 200
+      expect($target.style.height).to.equal('200px');
+    } finally {
+      $target.remove();
+    }
+  });
+
+  test('Animates from the computed value of an inline auto value', () => {
+    const $target = document.createElement('div');
+    $target.style.cssText = 'height: auto; line-height: 20px';
+    $target.textContent = 'text';
+    document.body.appendChild($target);
+    const animation = animate($target, { height: 200, duration: 100, ease: 'linear', autoplay: false });
+    try {
+      animation.seek(50);
+      // Correct 110px halfway from the rendered 20px, broken 0px from a unitless 0 that rejects every later number
+      expect($target.style.height).to.equal('110px');
+    } finally {
+      animation.cancel();
+      $target.remove();
+    }
+  });
+
+  test('Sets a number on a hidden element with a computed auto value', () => {
+    const $target = document.createElement('div');
+    $target.style.display = 'none';
+    document.body.appendChild($target);
+    try {
+      utils.set($target, { height: 200 });
+      // Correct 200px, broken empty because the computed auto read as a unitless 0 and the browser rejected 200
+      expect($target.style.height).to.equal('200px');
+    } finally {
+      $target.remove();
+    }
   });
 
   test('Get default transforms values', () => {

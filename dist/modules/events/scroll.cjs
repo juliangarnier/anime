@@ -1,6 +1,6 @@
 /**
  * Anime.js - events - CJS
- * @version v5.0.1
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -457,9 +457,7 @@ class ScrollObserver {
     /** @type {Boolean} */
     this.isInView = false;
     /** @type {Boolean} */
-    this.forceEnter = false;
-    /** @type {Boolean} */
-    this.hasEntered = false;
+    this.isEdgeInView = true;
     /** @type {Number} */
     this.offset = 0;
     /** @type {Number} */
@@ -819,9 +817,10 @@ class ScrollObserver {
     const scroll = this.scroll;
     const isBefore = scroll <= this.offsetStart;
     const isAfter = scroll >= this.offsetEnd;
-    const isInView = !isBefore && !isAfter;
+    const isInside = !isBefore && !isAfter;
     const isOnTheEdge = scroll === this.offsetStart || scroll === this.offsetEnd;
-    const forceEnter = !this.hasEntered && isOnTheEdge;
+    // Count an edge as in view until the scroll is inside or leaves, so a scroll that stops on an edge before the target was in view gets its onLeave
+    const isInView = isInside || isOnTheEdge && this.isEdgeInView;
     const $debug = this._debug && this.$debug;
     let hasUpdated = false;
     let syncCompleted = false;
@@ -860,28 +859,23 @@ class ScrollObserver {
     }
 
     // Trigger enter callbacks if already in view or when entering the view
-    if ((isInView && !this.isInView) || (forceEnter && !this.forceEnter && !this.hasEntered)) {
-      if (isInView) this.isInView = true;
-      if (!this.forceEnter || !this.hasEntered) {
-        if ($debug && isInView) $debug.style.zIndex = `${this.container.zIndex++}`;
-        this.onSyncEnter(this);
-        this.onEnter(this);
-        if (this.backward) {
-          this.onSyncEnterBackward(this);
-          this.onEnterBackward(this);
-        } else {
-          this.onSyncEnterForward(this);
-          this.onEnterForward(this);
-        }
-        this.hasEntered = true;
-        if (forceEnter) this.forceEnter = true;
-      } else if (isInView) {
-        this.forceEnter = false;
+    if (isInView && !this.isInView) {
+      this.isInView = true;
+      if ($debug) $debug.style.zIndex = `${this.container.zIndex++}`;
+      this.onSyncEnter(this);
+      this.onEnter(this);
+      if (this.backward) {
+        this.onSyncEnterBackward(this);
+        this.onEnterBackward(this);
+      } else {
+        this.onSyncEnterForward(this);
+        this.onEnterForward(this);
       }
     }
 
-    if (isInView || !isInView && this.isInView) {
+    if (isInside || !isInView && this.isInView) {
       hasUpdated = true;
+      this.isEdgeInView = false;
     }
 
     if (hasUpdated) {

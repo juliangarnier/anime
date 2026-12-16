@@ -1,10 +1,12 @@
 import {
   expect,
   getChildAtIndex,
+  withManualLoop,
 } from '../utils.js';
 
 import {
   animate,
+  engine,
   utils
 } from '../../dist/modules/index.js';
 
@@ -65,24 +67,29 @@ suite('Timings', () => {
     expect(animation.iterationDuration).to.equal(65 - 10);
   });
 
-  test('Delay should delay the start of the animation', resolve => {
-    const start = Date.now();
-    const animation = animate('#target-id', {
-      x: 100,
-      delay: 100,
-      duration: 100,
-      ease: 'linear',
-      onBegin: self => {
-        self.pause();
-        const current = Date.now() - start;
-        expect(current).to.be.closeTo(100, 17);
-        expect(utils.get('#target-id', 'x', false)).to.equal(0);
-        animation.seek(50);
-        expect(utils.get('#target-id', 'x', false)).to.equal(50);
-        animation.seek(100);
-        expect(utils.get('#target-id', 'x', false)).to.equal(100);
-        resolve();
-      }
+  test('Delay should delay the start of the animation', () => {
+    withManualLoop(() => {
+      let begins = 0;
+      const start = performance.now();
+      const animation = animate('#target-id', {
+        x: 100,
+        delay: 100,
+        duration: 100,
+        ease: 'linear',
+        onBegin: () => begins++,
+      });
+      const end = performance.now();
+      // Count the frames from the host time of the call. A play starts the clock of the animation 12 ms early, see Timer.resume(), so a frame 16 ms before the end of the delay still comes before it.
+      engine.update(start + 84);
+      expect(begins).to.equal(0);
+      expect(utils.get('#target-id', 'x', false)).to.equal(0);
+      engine.update(end + 100);
+      expect(begins).to.equal(1);
+      animation.pause();
+      animation.seek(50);
+      expect(utils.get('#target-id', 'x', false)).to.equal(50);
+      animation.seek(100);
+      expect(utils.get('#target-id', 'x', false)).to.equal(100);
     });
   });
 

@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - CJS
- * @version v5.0.1
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -28,7 +28,7 @@ var animation = require('../animation/animation.cjs');
  *   TargetsParam,
  *   DOMTarget,
  *   Target,
- *   AnimationParams,
+ *   SetParams,
  *   TargetsArray,
  * } from '../types/index.js'
 */
@@ -101,7 +101,7 @@ function get(targetSelector, propName, unit) {
 
 /**
  * @param  {TargetsParam} targets
- * @param  {AnimationParams} parameters
+ * @param  {SetParams} parameters
  * @return {JSAnimation}
  */
 const set = (targets, parameters) => {

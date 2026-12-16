@@ -160,8 +160,10 @@ const getCSSValue = (target, propName, inlineValueStore) => {
     inlineValueStore.value = inlineStyles;
   }
   // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
-  const value = inlineStyles && (inlineStyles === 'auto' || !keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
-  return value === 'auto' ? '0' : value;
+  const value = inlineStyles && !keywordTestRgx.test(inlineStyles) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
+  // Read an auto without a layout value as 0px for a length property, so a number gets the px unit.
+  // Keep 0 where CSS is missing, like in jsdom.
+  return value === 'auto' ? globalThis.CSS?.supports(propName, '1px') ? '0px' : '0' : value;
 }
 
 /**

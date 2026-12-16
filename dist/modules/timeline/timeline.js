@@ -1,6 +1,6 @@
 /**
  * Anime.js - timeline - ESM
- * @version v5.0.1
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -28,6 +28,7 @@ import { updateTimelineTakeovers, renderChangedOwners, getPreviousTimelineSiblin
  *   Tickable,
  *   TimerParams,
  *   AnimationParams,
+ *   SetParams,
  *   Target,
  *   TimelineParams,
  *   TimelineMarkerParams,
@@ -363,7 +364,7 @@ class Timeline extends Timer {
 
   /**
    * @param  {TargetsParam} targets
-   * @param  {AnimationParams} parameters
+   * @param  {SetParams} parameters
    * @param  {TimelinePosition|StaggerFunction<Number|String>|TweakRegister} [position]
    * @return {this}
    */

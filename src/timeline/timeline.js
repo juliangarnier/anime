@@ -93,6 +93,7 @@ import {
  *   Tickable,
  *   TimerParams,
  *   AnimationParams,
+ *   SetParams,
  *   Target,
  *   TimelineParams,
  *   TimelineMarkerParams,
@@ -428,7 +429,7 @@ export class Timeline extends Timer {
 
   /**
    * @param  {TargetsParam} targets
-   * @param  {AnimationParams} parameters
+   * @param  {SetParams} parameters
    * @param  {TimelinePosition|StaggerFunction<Number|String>|TweakRegister} [position]
    * @return {this}
    */

@@ -1,6 +1,6 @@
 /**
  * Anime.js - utils - ESM
- * @version v5.0.1
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -27,7 +27,7 @@ import { JSAnimation } from '../animation/animation.js';
  *   TargetsParam,
  *   DOMTarget,
  *   Target,
- *   AnimationParams,
+ *   SetParams,
  *   TargetsArray,
  * } from '../types/index.js'
 */
@@ -100,7 +100,7 @@ function get(targetSelector, propName, unit) {
 
 /**
  * @param  {TargetsParam} targets
- * @param  {AnimationParams} parameters
+ * @param  {SetParams} parameters
  * @return {JSAnimation}
  */
 const set = (targets, parameters) => {

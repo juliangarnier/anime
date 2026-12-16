@@ -125,6 +125,14 @@ inlineValueStore.value = noOriginalValueSymbol;
 let JSAnimationId = 0;
 
 /**
+ * Reads the number of a boolean tween back as a boolean. The value flips at half of the tween,
+ * like a discrete CSS value.
+ * @param {Number} value
+ * @return {Boolean}
+ */
+const toBoolean = value => value >= .5;
+
+/**
  * Divides the duration of an animation between its keyframes
  * The last keyframe takes the rest, so the parts rounded to 7 decimals add up to the duration.
  *
@@ -526,8 +534,6 @@ export class JSAnimation extends Timer {
             const tweenEasing = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
             // Calculate default individual keyframe duration by dividing the tl of keyframes
             const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing)._settlingDuration : toMs(getFunctionValue(setValue(key?.duration, (l > 1 ? getKeyframeDuration(getFunctionValue(tDuration, target, ti, tl, prevSiblingTween), tweenIndex, l) : tDuration)), target, ti, tl, prevSiblingTween));
-            // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
-            const tweenModifier = key?.modifier || tModifier;
             const hasFromValue = !isUnd(tweenFromValue);
             const hasToValue = isFirstFrameValues || !isUnd(tweenToValue);
             const isFromToArray = isArr(tweenToValue);
@@ -554,17 +560,19 @@ export class JSAnimation extends Timer {
             let fromStrings, toStrings;
             /** @type {InlineValueStore['value']} */
             let inlineValue = noOriginalValueSymbol;
+            let toValue = tweenToValue;
             if (isFromToValue) {
               const fromValue = isFirstFrameValues ? firstFromValue : isFromToArray ? tweenToValue[0] : tweenFromValue;
               const fromValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(fromValue, target, ti, tl, prevSiblingTween) : null;
               if (fromValueFunc) fromFunc = fromValueFunc;
               const resolvedFromValue = fromValueFunc ? fromValueFunc() : fromValue;
               ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposeRawValue(resolvedFromValue));
-              const toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
+              toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
               // Share the resolver of a set value, so refresh resolves the value once for both ends.
               const toValueFunc = isSetValue ? fromValueFunc : isFirstFrameValues || isFromToArray ? getValueResolver(toValue, target, ti, tl, prevSiblingTween) : null;
               if (toValueFunc) toFunc = toValueFunc;
-              ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(isSetValue ? resolvedFromValue : toValueFunc ? toValueFunc() : toValue));
+              toValue = isSetValue ? resolvedFromValue : toValueFunc ? toValueFunc() : toValue;
+              ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(toValue));
               // Needed to force an inline style registration
               // Capture originalValue only once so later keyframes do not replace the value used for restoration.
               const originalValue = prevTween ? undefined : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
@@ -672,6 +680,10 @@ export class JSAnimation extends Timer {
                 fromStrings = cloneArray(toStrings);
               }
             }
+
+            // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
+            // A boolean stays a boolean on a target that holds script values. CSS has no boolean, a style keeps 1 and 0.
+            const tweenModifier = key?.modifier || (typeof toValue === 'boolean' && (tweenType === tweenTypes.OBJECT || tweenType === tweenTypes.ATTRIBUTE) ? toBoolean : tModifier);
 
             // Tween factory
 

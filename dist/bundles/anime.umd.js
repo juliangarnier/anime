@@ -1,6 +1,6 @@
 /**
  * Anime.js - UMD bundle
- * @version v5.0.1
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -270,7 +270,7 @@
 // JSAnimation types
 
 /**
- * @typedef {Number|String|FunctionValue|EasingParam|TweakRegister} TweenParamValue
+ * @typedef {Number|String|Boolean|FunctionValue|EasingParam|TweakRegister} TweenParamValue
  */
 
 /**
@@ -340,6 +340,19 @@
 // TODO: Currently setting TweenModifier to the intersected Record<> makes the FunctionValue type target param any if only one parameter is set
 /**
  * @typedef {Record<String, TweenOptions | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>} AnimationParams
+ */
+
+/**
+ * A set value with the widget metadata of an editor. Anime sets its `to` and ignores the other keys.
+ * @typedef {Object} SetValueMetadata
+ * @property {Number} [min]
+ * @property {Number} [max]
+ * @property {Number} [step]
+ * @property {Array<Number|String>} [options]
+ */
+
+/**
+ * @typedef {Record<String, TweenOptions | (TweenValues & SetValueMetadata) | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>} SetParams
  */
 
 // Timeline types
@@ -930,7 +943,7 @@
 
   // The build writes the package version in place of the placeholder, the type stays a string.
   /** @type {string} */
-  const version = '5.0.1';
+  const version = '5.1.0';
 
   const globalVersions = { version, engine: null };
 
@@ -1770,8 +1783,10 @@
       inlineValueStore.value = inlineStyles;
     }
     // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
-    const value = inlineStyles && (inlineStyles === 'auto' || !keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
-    return value === 'auto' ? '0' : value;
+    const value = inlineStyles && !keywordTestRgx.test(inlineStyles) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
+    // Read an auto without a layout value as 0px for a length property, so a number gets the px unit.
+    // Keep 0 where CSS is missing, like in jsdom.
+    return value === 'auto' ? globalThis.CSS?.supports(propName, '1px') ? '0px' : '0' : value;
   };
 
   /**
@@ -3459,7 +3474,7 @@
     }
 
     get iterationProgress() {
-      return clamp$1(round$1(this._iterationTime / this._iterationDuration, 10), 0, 1);
+      return clamp$1(round$1(this._iterationTime / this._iterationDuration, 10), 0, 1) || 0;
     }
 
     set iterationProgress(progress) {
@@ -3856,6 +3871,8 @@
   const easesLookups = Object.create(null);
 
   /**
+   * Returns the easing function of an ease string like 'outQuad' or 'out(3)'. A string with no
+   * built in ease, like 'steps(4)', returns eases.none, a linear ease.
    * @param  {String} string
    * @return {EasingFunction}
    */
@@ -3884,6 +3901,14 @@
   inlineValueStore.value = noOriginalValueSymbol;
 
   let JSAnimationId = 0;
+
+  /**
+   * Reads the number of a boolean tween back as a boolean. The value flips at half of the tween,
+   * like a discrete CSS value.
+   * @param {Number} value
+   * @return {Boolean}
+   */
+  const toBoolean = value => value >= .5;
 
   /**
    * Divides the duration of an animation between its keyframes
@@ -4287,8 +4312,6 @@
               const tweenEasing = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
               // Calculate default individual keyframe duration by dividing the tl of keyframes
               const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing)._settlingDuration : toMs(getFunctionValue(setValue(key?.duration, (l > 1 ? getKeyframeDuration(getFunctionValue(tDuration, target, ti, tl, prevSiblingTween), tweenIndex, l) : tDuration)), target, ti, tl, prevSiblingTween));
-              // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
-              const tweenModifier = key?.modifier || tModifier;
               const hasFromValue = !isUnd(tweenFromValue);
               const hasToValue = isFirstFrameValues || !isUnd(tweenToValue);
               const isFromToArray = isArr(tweenToValue);
@@ -4315,17 +4338,19 @@
               let fromStrings, toStrings;
               /** @type {InlineValueStore['value']} */
               let inlineValue = noOriginalValueSymbol;
+              let toValue = tweenToValue;
               if (isFromToValue) {
                 const fromValue = isFirstFrameValues ? firstFromValue : isFromToArray ? tweenToValue[0] : tweenFromValue;
                 const fromValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(fromValue, target, ti, tl, prevSiblingTween) : null;
                 if (fromValueFunc) fromFunc = fromValueFunc;
                 const resolvedFromValue = fromValueFunc ? fromValueFunc() : fromValue;
                 ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposeRawValue(resolvedFromValue));
-                const toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
+                toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
                 // Share the resolver of a set value, so refresh resolves the value once for both ends.
                 const toValueFunc = isSetValue ? fromValueFunc : isFirstFrameValues || isFromToArray ? getValueResolver(toValue, target, ti, tl, prevSiblingTween) : null;
                 if (toValueFunc) toFunc = toValueFunc;
-                ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(isSetValue ? resolvedFromValue : toValueFunc ? toValueFunc() : toValue));
+                toValue = isSetValue ? resolvedFromValue : toValueFunc ? toValueFunc() : toValue;
+                ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(toValue));
                 // Needed to force an inline style registration
                 // Capture originalValue only once so later keyframes do not replace the value used for restoration.
                 const originalValue = prevTween ? undefined : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
@@ -4433,6 +4458,10 @@
                   fromStrings = cloneArray(toStrings);
                 }
               }
+
+              // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
+              // A boolean stays a boolean on a target that holds script values. CSS has no boolean, a style keeps 1 and 0.
+              const tweenModifier = key?.modifier || (typeof toValue === 'boolean' && (tweenType === tweenTypes.OBJECT || tweenType === tweenTypes.ATTRIBUTE) ? toBoolean : tModifier);
 
               // Tween factory
 
@@ -5198,7 +5227,7 @@
 
     /**
      * @param  {TargetsParam} targets
-     * @param  {AnimationParams} parameters
+     * @param  {SetParams} parameters
      * @param  {TimelinePosition|StaggerFunction<Number|String>|TweakRegister} [position]
      * @return {this}
      */
@@ -6142,7 +6171,7 @@
 
   /**
    * @param  {TargetsParam} targets
-   * @param  {AnimationParams} parameters
+   * @param  {SetParams} parameters
    * @return {JSAnimation}
    */
   const set = (targets, parameters) => {
@@ -8056,9 +8085,7 @@
       /** @type {Boolean} */
       this.isInView = false;
       /** @type {Boolean} */
-      this.forceEnter = false;
-      /** @type {Boolean} */
-      this.hasEntered = false;
+      this.isEdgeInView = true;
       /** @type {Number} */
       this.offset = 0;
       /** @type {Number} */
@@ -8418,9 +8445,10 @@
       const scroll = this.scroll;
       const isBefore = scroll <= this.offsetStart;
       const isAfter = scroll >= this.offsetEnd;
-      const isInView = !isBefore && !isAfter;
+      const isInside = !isBefore && !isAfter;
       const isOnTheEdge = scroll === this.offsetStart || scroll === this.offsetEnd;
-      const forceEnter = !this.hasEntered && isOnTheEdge;
+      // Count an edge as in view until the scroll is inside or leaves, so a scroll that stops on an edge before the target was in view gets its onLeave
+      const isInView = isInside || isOnTheEdge && this.isEdgeInView;
       const $debug = this._debug && this.$debug;
       let hasUpdated = false;
       let syncCompleted = false;
@@ -8459,28 +8487,23 @@
       }
 
       // Trigger enter callbacks if already in view or when entering the view
-      if ((isInView && !this.isInView) || (forceEnter && !this.forceEnter && !this.hasEntered)) {
-        if (isInView) this.isInView = true;
-        if (!this.forceEnter || !this.hasEntered) {
-          if ($debug && isInView) $debug.style.zIndex = `${this.container.zIndex++}`;
-          this.onSyncEnter(this);
-          this.onEnter(this);
-          if (this.backward) {
-            this.onSyncEnterBackward(this);
-            this.onEnterBackward(this);
-          } else {
-            this.onSyncEnterForward(this);
-            this.onEnterForward(this);
-          }
-          this.hasEntered = true;
-          if (forceEnter) this.forceEnter = true;
-        } else if (isInView) {
-          this.forceEnter = false;
+      if (isInView && !this.isInView) {
+        this.isInView = true;
+        if ($debug) $debug.style.zIndex = `${this.container.zIndex++}`;
+        this.onSyncEnter(this);
+        this.onEnter(this);
+        if (this.backward) {
+          this.onSyncEnterBackward(this);
+          this.onEnterBackward(this);
+        } else {
+          this.onSyncEnterForward(this);
+          this.onEnterForward(this);
         }
       }
 
-      if (isInView || !isInView && this.isInView) {
+      if (isInside || !isInView && this.isInView) {
         hasUpdated = true;
+        this.isEdgeInView = false;
       }
 
       if (hasUpdated) {
@@ -8899,6 +8922,7 @@
     eases: eases,
     irregular: irregular,
     linear: linear,
+    parseEaseString: parseEaseString,
     spring: spring,
     steps: steps
   });
@@ -12583,6 +12607,7 @@
   exports.padEnd = padEnd;
   exports.padStart = padStart;
   exports.parseColor = convertColorStringValuesToRgbaArray;
+  exports.parseEaseString = parseEaseString;
   exports.radToDeg = radToDeg;
   exports.random = random;
   exports.randomPick = randomPick;

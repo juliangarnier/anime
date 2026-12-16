@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = resolve(process.env.ANIME_TEST_SRC || 'src');
-const { animate, createAnimatable, createTimeline, engine, cubicBezier, steps, linear, utils, stagger } = await import(pathToFileURL(root + '/index.js'));
+const { animate, createAnimatable, createTimeline, engine, cubicBezier, steps, linear, utils, stagger, eases, parseEaseString } = await import(pathToFileURL(root + '/index.js'));
 const { tickModes } = await import(pathToFileURL(root + '/core/consts.js'));
 const { tick } = await import(pathToFileURL(root + '/core/render.js'));
 const { additive } = await import(pathToFileURL(root + '/animation/additive.js'));
@@ -1811,6 +1811,14 @@ test('Gives the editor the name and arguments of each factory ease', async () =>
   } finally {
     globals.editor = null;
   }
+});
+
+test('Gives the editor the ease that an ease string plays', () => {
+  // A built in ease plays its curve, out(3) gives .875 at .5. A factory name, params on an ease
+  // without params, or none give the none ease, which plays linear.
+  assert.equal(parseEaseString('out(3)')(.5), .875);
+  assert.equal(parseEaseString('outQuad'), eases.outQuad);
+  for (const string of ['steps(4)', 'outQuad(2)', 'none']) assert.equal(parseEaseString(string), eases.none, string);
 });
 
 test('Reads the time of an animation with a negative delay from its start', () => {
