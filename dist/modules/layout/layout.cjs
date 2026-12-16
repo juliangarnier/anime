@@ -75,7 +75,7 @@ var globals = require('../core/globals.cjs');
  */
 
 /**
- * @typedef {LayoutStateAnimationProperties & LayoutAnimationTimingsParams} LayoutStateParams
+ * @typedef {LayoutAnimationTimingsParams & {[property: string]: Number|String|FunctionValue|EasingParam|undefined}} LayoutStateParams
  */
 
 /**
