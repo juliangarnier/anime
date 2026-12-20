@@ -69,9 +69,7 @@ export class ScrollObserver {
     /** @type {Boolean} */
     isInView: boolean;
     /** @type {Boolean} */
-    forceEnter: boolean;
-    /** @type {Boolean} */
-    hasEntered: boolean;
+    isEdgeInView: boolean;
     /** @type {Number} */
     offset: number;
     /** @type {Number} */

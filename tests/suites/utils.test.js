@@ -153,6 +153,74 @@ suite('Utils', () => {
     expect(testObject.multipleValuesWithUnits).to.equal('40% 41px 42rem 43vh');
   });
 
+  test('Set relative values applies the operator once', () => {
+    const target = { add: 12, subtract: 12, multiply: 12, unit: '12px', fn: 12 };
+    utils.set(target, {
+      add: '+=2',
+      subtract: '-=2',
+      multiply: '*=2',
+      unit: '+=2px',
+      fn: () => '+=2',
+    });
+    // Applying the operator twice gives 16, 8, 48, '16px' and 16.
+    expect(target.add).to.equal(14);
+    expect(target.subtract).to.equal(10);
+    expect(target.multiply).to.equal(24);
+    expect(target.unit).to.equal('14px');
+    expect(target.fn).to.equal(14);
+  });
+
+  test('Set a function value calls it once for each target', () => {
+    const calls = [];
+    utils.set([{ x: 0 }, { x: 0 }], { x: (_, i) => { calls.push(i); return 5; } });
+    // Resolving the value for the start and the end calls it twice for each target.
+    expect(calls).to.deep.equal([0, 1]);
+  });
+
+  test('Set values in object form', () => {
+    const target = { x: 12, y: 12 };
+    // Reading the object as a value throws.
+    utils.set(target, { x: { to: '+=2' }, y: { from: 1, to: '+=2' } });
+    expect([target.x, target.y]).to.deep.equal([14, 3]);
+  });
+
+  test('Set booleans as booleans on objects and attributes, CSS keeps 1 and 0', () => {
+    const target = { on: false, off: true };
+    const [ $target ] = utils.$('#target-id');
+    utils.set(target, { on: true, off: false });
+    utils.set($target, { 'aria-pressed': true, '--on': true });
+    // Before 5.1.0 the object read 1 and 0 and the attribute '1'.
+    expect([target.on, target.off]).to.deep.equal([true, false]);
+    expect($target.getAttribute('aria-pressed')).to.equal('true');
+    // CSS has no boolean, a variable stays usable in calc().
+    expect($target.style.getPropertyValue('--on')).to.equal('1');
+    $target.removeAttribute('aria-pressed');
+    $target.style.removeProperty('--on');
+  });
+
+  test('Set values that carry metadata keys sets their to', () => {
+    const target = { count: 0, quality: 'low' };
+    utils.set(target, { count: { to: 80, min: 1, max: 200, step: 1 }, quality: { to: 'high', options: ['low', 'high'] } });
+    // The other keys are metadata for an editor, the target gets the plain values.
+    expect([target.count, target.quality]).to.deep.equal([80, 'high']);
+  });
+
+  test('Set relative CSS values applies the operator once', () => {
+    utils.set('#target-id', { width: 16 });
+    utils.set('#target-id', { width: '+=2' });
+    // Applying the operator twice gives '20px'.
+    expect(utils.get('#target-id', 'width')).to.equal('18px');
+  });
+
+  test('Set a value with fewer numbers than the current value', () => {
+    const target = { points: '1 2 3 4' };
+    const setter = utils.set(target, { points: '10 20' });
+    // Reading the start value from the target fills the set value to '10 20 0 0'.
+    expect(target.points).to.equal('10 20');
+    setter.seek(0);
+    expect(target.points).to.equal('10 20');
+  });
+
   test('Add child to linked list', () => {
     const parentList = {
       _head: null,

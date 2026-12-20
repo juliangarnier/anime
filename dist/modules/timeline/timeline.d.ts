@@ -66,11 +66,11 @@ export class Timeline extends Timer {
     sync(synced?: TimelineSyncTarget | Array<TimelineSyncTarget> | TimelineSyncParams, position?: TimelinePosition | StaggerFunction<number | string>): this;
     /**
      * @param  {TargetsParam} targets
-     * @param  {AnimationParams} parameters
+     * @param  {SetParams} parameters
      * @param  {TimelinePosition|StaggerFunction<Number|String>|TweakRegister} [position]
      * @return {this}
      */
-    set(targets: TargetsParam, parameters: AnimationParams, position?: TimelinePosition | StaggerFunction<number | string> | TweakRegister): this;
+    set(targets: TargetsParam, parameters: SetParams, position?: TimelinePosition | StaggerFunction<number | string> | TweakRegister): this;
     /**
      * Schedules a callback at a timeline position. Pass a callback directly or an object
      * with `callback`, optional `id`, and optional `muted` properties.
@@ -127,6 +127,7 @@ import type { TweakRegister } from '../types/index.js';
 import type { TimerParams } from '../types/index.js';
 import type { TimelineSyncTarget } from '../types/index.js';
 import type { TimelineSyncParams } from '../types/index.js';
+import type { SetParams } from '../types/index.js';
 import type { TimelineCallParams } from '../types/index.js';
 import { tickModes } from '../core/consts.js';
 import { JSAnimation } from '../animation/animation.js';

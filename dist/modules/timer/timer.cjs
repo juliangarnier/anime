@@ -1,6 +1,6 @@
 /**
  * Anime.js - timer - CJS
- * @version v5.0.0
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -309,7 +309,7 @@ class Timer extends clock.Clock {
   }
 
   get iterationProgress() {
-    return helpers.clamp(helpers.round(this._iterationTime / this._iterationDuration, 10), 0, 1);
+    return helpers.clamp(helpers.round(this._iterationTime / this._iterationDuration, 10), 0, 1) || 0;
   }
 
   set iterationProgress(progress) {

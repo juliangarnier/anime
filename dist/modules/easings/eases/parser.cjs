@@ -1,6 +1,6 @@
 /**
  * Anime.js - easings - CJS
- * @version v5.0.0
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -186,6 +186,8 @@ const eases = (/*#__PURE__ */ (() => {
 const easesLookups = Object.create(null);
 
 /**
+ * Returns the easing function of an ease string like 'outQuad' or 'out(3)'. A string with no
+ * built in ease, like 'steps(4)', returns eases.none, a linear ease.
  * @param  {String} string
  * @return {EasingFunction}
  */

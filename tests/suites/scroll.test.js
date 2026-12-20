@@ -632,22 +632,32 @@ suite('Scroll', () => {
     }
   });
 
+  /**
+   * @param {HTMLElement} $container
+   * @param {HTMLElement} $target
+   * @param {'x'|'y'} [axis]
+   */
+  const observeCalls = ($container, $target, axis = 'y') => {
+    /** @type {Array<String>} */
+    const calls = [];
+    const observer = onScroll({
+      container: $container,
+      target: $target,
+      axis,
+      onEnter: () => calls.push('enter'),
+      onEnterForward: () => calls.push('enterForward'),
+      onEnterBackward: () => calls.push('enterBackward'),
+      onLeave: () => calls.push('leave'),
+      onLeaveForward: () => calls.push('leaveForward'),
+      onLeaveBackward: () => calls.push('leaveBackward'),
+    });
+    return { observer, calls };
+  };
+
   for (const axis of /** @type {Array<'x'|'y'>} */(['y', 'x'])) {
     test(`Calls the enter and leave callbacks of each direction on the ${axis} axis`, async () => {
       const { $container, $target, scrollTo } = createScroller(axis);
-      /** @type {Array<String>} */
-      const calls = [];
-      const observer = onScroll({
-        container: $container,
-        target: $target,
-        axis,
-        onEnter: () => calls.push('enter'),
-        onEnterForward: () => calls.push('enterForward'),
-        onEnterBackward: () => calls.push('enterBackward'),
-        onLeave: () => calls.push('leave'),
-        onLeaveForward: () => calls.push('leaveForward'),
-        onLeaveBackward: () => calls.push('leaveBackward'),
-      });
+      const { observer, calls } = observeCalls($container, $target, axis);
       try {
         // Each crossing follows a step in the same direction, so the direction is already known when it crosses
         for (const position of [250, 350, 600, 550, 450, 250]) await scrollTo(position);
@@ -660,6 +670,53 @@ suite('Scroll', () => {
       }
     });
   }
+
+  test('Calls onLeave when a scroll from inside stops exactly on an edge', async () => {
+    const { $container, $target, scrollTo } = createScroller();
+    const { observer, calls } = observeCalls($container, $target);
+    try {
+      for (const position of [250, 350, 500, 450, 300]) await scrollTo(position);
+      expect(calls).to.deep.equal([
+        'enter', 'enterForward', 'leave', 'leaveForward',
+        'enter', 'enterBackward', 'leave', 'leaveBackward',
+      ]);
+    } finally {
+      observer.revert();
+    }
+  });
+
+  for (const [edge, start, out, leave] of /** @type {Array<[String, Number, Number, String]>} */([['end', 500, 600, 'leaveForward'], ['start', 300, 200, 'leaveBackward']])) {
+    test(`Calls onLeave when a first scroll on the ${edge} edge moves out`, async () => {
+      const { $container, $target, scrollTo } = createScroller();
+      await scrollTo(start);
+      const { observer, calls } = observeCalls($container, $target);
+      observer.onUpdate = () => calls.push('update');
+      try {
+        await waitFor(() => calls.length);
+        // Refresh on the edge so a second check of the same scroll calls nothing
+        observer.refresh();
+        expect(calls).to.deep.equal(['enter', 'enterForward']);
+        await scrollTo(out);
+        expect(calls).to.deep.equal(['enter', 'enterForward', 'update', 'leave', leave]);
+      } finally {
+        observer.revert();
+      }
+    });
+  }
+
+  test('Enters once when a first scroll on an edge moves into the view', async () => {
+    const { $container, $target, scrollTo } = createScroller();
+    await scrollTo(500);
+    const { observer, calls } = observeCalls($container, $target);
+    try {
+      await waitFor(() => calls.length);
+      await scrollTo(450);
+      await scrollTo(600);
+      expect(calls).to.deep.equal(['enter', 'enterForward', 'leave', 'leaveForward']);
+    } finally {
+      observer.revert();
+    }
+  });
 
   test('Calls onUpdate with the scroll progress while the target is in view', async () => {
     const { $container, $target, scrollTo } = createScroller();

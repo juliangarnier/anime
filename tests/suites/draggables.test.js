@@ -1,5 +1,6 @@
 import {
   expect,
+  withManualLoop,
 } from '../utils.js';
 
 import {
@@ -78,42 +79,49 @@ suite('Draggables', () => {
     }, 200);
   });
 
-  test('onUpdate should only trigger when the dragged element actually moves', resolve => {
+  test('onUpdate should only trigger when the dragged element actually moves', () => {
     const [ $target ] = utils.$('#target-id');
     const [ $container ] = utils.$('#css-tests');
     let updates = 0;
     let grabbed = 0;
     let dragged = 0;
     let released = 0;
+    /** @type {Array<Number>} */
+    let countsAtRelease;
 
-    const draggable = createDraggable($target, {
-      container: $container,
-      onUpdate: () => {
-        updates++;
-      },
-      onGrab: () => grabbed++,
-      onDrag: () => dragged++,
-      onRelease: () => released++
+    withManualLoop(frame => {
+      const draggable = createDraggable($target, {
+        container: $container,
+        onUpdate: () => {
+          updates++;
+        },
+        onGrab: () => grabbed++,
+        onDrag: () => dragged++,
+        onRelease: () => released++
+      });
+
+      expect(updates).to.equal(0);
+
+      createMouseEvent($target, 'down', 0, 0);
+
+      const timer = createTimer({
+        onBegin: () => createMouseEvent(document, 'move', 10, 10),
+        onUpdate: () => createMouseEvent(document, 'move', 10, 10),
+        onComplete: () => {
+          createMouseEvent(document, 'move', 10, 10);
+          createMouseEvent(document, 'up', 10, 10);
+          // The frames after the release move the element at a velocity that the draggable reads from the host time.
+          countsAtRelease = [grabbed, released, updates];
+        },
+        duration: 50,
+      });
+
+      for (let time = 16; time <= 64; time += 16) frame(timer, time);
+      draggable.revert();
     });
 
-    expect(updates).to.equal(0);
-
-    createMouseEvent($target, 'down', 0, 0);
-
-    createTimer({
-      onBegin: () => createMouseEvent(document, 'move', 10, 10),
-      onUpdate: () => createMouseEvent(document, 'move', 10, 10),
-      onComplete: () => {
-        createMouseEvent(document, 'move', 10, 10);
-        createMouseEvent(document, 'up', 10, 10);
-        expect(grabbed).to.equal(1);
-        expect(released).to.equal(1);
-        expect(updates).to.equal(2);
-        resolve();
-        draggable.revert();
-      },
-      duration: 50,
-    });
+    // The pointer moves one time, to 10, 10, and stays there for 4 frames.
+    expect(countsAtRelease).to.deep.equal([1, 1, 2]);
   });
 
   test('onUpdate should properly trigger when the dragged element only moves horizontally', resolve => {
@@ -123,33 +131,41 @@ suite('Draggables', () => {
     let x = 0;
     let y = 0;
 
-    const draggable = createDraggable($target, {
-      container: $container,
-      releaseStiffness: 10000,
-      releaseDamping: 300,
-      onUpdate: () => {
-        updates++;
-      },
-      onSettle: () => {
-        expect(updates).to.be.above(1);
-        resolve();
-        draggable.revert();
-      }
+    withManualLoop(frame => {
+      const draggable = createDraggable($target, {
+        container: $container,
+        releaseStiffness: 10000,
+        releaseDamping: 300,
+        onUpdate: () => {
+          updates++;
+        },
+        onSettle: () => {
+          expect(updates).to.be.above(1);
+          resolve();
+          draggable.revert();
+        }
+      });
+
+      expect(updates).to.equal(0);
+
+      createMouseEvent($target, 'down', x, y);
+
+      const timer = createTimer({
+        onBegin: () => createMouseEvent(document, 'move', ++x, 0),
+        onUpdate: () => createMouseEvent(document, 'move', ++x, 0),
+        onComplete: () => createMouseEvent(document, 'move', ++x, 0),
+        duration: 100,
+      });
+
+      for (let time = 16; time <= 112; time += 16) frame(timer, time);
+      // The pointer moves 2 px in the first and in the last of the 7 frames and 1 px in the others, the drag starts after 3 px and the 4 last frames move the element.
+      expect(x).to.equal(9);
+      expect(draggable.x).to.equal(9);
+      expect(updates).to.equal(4);
     });
 
-    expect(updates).to.equal(0);
-
-    createMouseEvent($target, 'down', x, y);
-
-    createTimer({
-      onBegin: () => createMouseEvent(document, 'move', ++x, 0),
-      onUpdate: () => createMouseEvent(document, 'move', ++x, 0),
-      onComplete: () => {
-        createMouseEvent(document, 'move', ++x, 0);
-        createMouseEvent(document, 'up', ++x, 0);
-      },
-      duration: 50,
-    });
+    // The frames after the release move the element at a velocity that the draggable reads from the host time.
+    createMouseEvent(document, 'up', ++x, 0);
   });
 
   test('Touch dragging should work in Shadow DOM', resolve => {

@@ -1,5 +1,6 @@
 import {
   expect,
+  withManualLoop,
 } from '../utils.js';
 
 import {
@@ -90,27 +91,30 @@ suite('Directions', () => {
     expect(target.style.transform).to.equal('translateX(0px)');
   });
 
-  test('Infinite loop with direction alternate should update from 0 to 1 then 1 to 0...', resolve => {
+  test('Infinite loop with direction alternate should update from 0 to 1 then 1 to 0...', () => {
     const [ target ] = utils.$('#target-id');
-    let loopCounts = 0;
-    const animation = animate(target, {
-      translateX: 100,
-      alternate: true,
-      duration: 50,
-      ease: 'linear',
-      loop: Infinity,
-      onLoop: self => {
-        loopCounts++;
-        if (loopCounts === 4) {
-          // Infinite loop onLoop events don't garanty rounded number since they're still in the middle of the animation
-          expect(parseFloat(utils.get(target, 'translateX'))).to.be.below(50);
-          self.pause();
-          resolve();
-        }
-      },
+    withManualLoop(frame => {
+      let loopCounts = 0;
+      const animation = animate(target, {
+        translateX: 100,
+        alternate: true,
+        duration: 50,
+        ease: 'linear',
+        loop: Infinity,
+        onLoop: () => loopCounts++,
+      });
+      animation.seek(0);
+      expect(target.style.transform).to.equal('translateX(0px)');
+      const values = [];
+      for (let time = 16; time <= 208; time += 16) {
+        frame(animation, time);
+        values.push(parseFloat(utils.get(target, 'translateX')));
+      }
+      // The value turns at 100 and at 0, each 50 ms.
+      expect(values).to.deep.equal([32, 64, 96, 72, 40, 8, 24, 56, 88, 80, 48, 16, 16]);
+      expect(loopCounts).to.equal(4);
+      animation.cancel();
     });
-    animation.seek(0);
-    expect(target.style.transform).to.equal('translateX(0px)');
   });
 
   test('Direction alternate reverse should update from 1 to 0 when no loop parameter is specified', resolve => {
@@ -147,28 +151,32 @@ suite('Directions', () => {
     expect(target.style.transform).to.equal('translateX(100px)');
   });
 
-  test('Infinite loop with direction alternate reverse should update from 1 to 0 then 0 to 1...', resolve => {
+  test('Infinite loop with direction alternate reverse should update from 1 to 0 then 0 to 1...', () => {
     const [ target ] = utils.$('#target-id');
-    let loopCounts = 0;
-    const animation = animate(target, {
-      translateX: 100,
-      // direction: 'alternate-reverse',
-      alternate: true,
-      reversed: true,
-      duration: 50,
-      loop: Infinity,
-      onLoop: self => {
-        loopCounts++;
-        if (loopCounts === 4) {
-          // Infinite loop onLoop events don't garanty rounded number since they're still in the middle of the animation
-          expect(parseFloat(utils.get(target, 'translateX'))).to.be.above(50);
-          self.pause();
-          resolve();
-        }
-      },
+    withManualLoop(frame => {
+      let loopCounts = 0;
+      const animation = animate(target, {
+        translateX: 100,
+        // direction: 'alternate-reverse',
+        alternate: true,
+        reversed: true,
+        duration: 50,
+        ease: 'linear',
+        loop: Infinity,
+        onLoop: () => loopCounts++,
+      });
+      animation.seek(0);
+      expect(target.style.transform).to.equal('translateX(100px)');
+      const values = [];
+      for (let time = 16; time <= 208; time += 16) {
+        frame(animation, time);
+        values.push(parseFloat(utils.get(target, 'translateX')));
+      }
+      // The value turns at 0 and at 100, each 50 ms.
+      expect(values).to.deep.equal([68, 36, 4, 28, 60, 92, 76, 44, 12, 20, 52, 84, 84]);
+      expect(loopCounts).to.equal(4);
+      animation.cancel();
     });
-    animation.seek(0);
-    expect(target.style.transform).to.equal('translateX(100px)');
   });
 
 });

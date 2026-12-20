@@ -286,7 +286,7 @@ export {}
 // JSAnimation types
 
 /**
- * @typedef {Number|String|FunctionValue|EasingParam|TweakRegister} TweenParamValue
+ * @typedef {Number|String|Boolean|FunctionValue|EasingParam|TweakRegister} TweenParamValue
  */
 
 /**
@@ -356,6 +356,19 @@ export {}
 // TODO: Currently setting TweenModifier to the intersected Record<> makes the FunctionValue type target param any if only one parameter is set
 /**
  * @typedef {Record<String, TweenOptions | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>} AnimationParams
+ */
+
+/**
+ * A set value with the widget metadata of an editor. Anime sets its `to` and ignores the other keys.
+ * @typedef {Object} SetValueMetadata
+ * @property {Number} [min]
+ * @property {Number} [max]
+ * @property {Number} [step]
+ * @property {Array<Number|String>} [options]
+ */
+
+/**
+ * @typedef {Record<String, TweenOptions | (TweenValues & SetValueMetadata) | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>} SetParams
  */
 
 // Timeline types

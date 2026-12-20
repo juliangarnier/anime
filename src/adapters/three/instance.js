@@ -3,7 +3,7 @@ import { degToRad, radToDeg } from '../../utils/number.js';
 import { threeAdapter } from './adapter.js';
 import { COLOR_NORM, applySkewOrigin, readScalar, writeScalar, readColorHex, PATH_DIRECT } from './helpers.js';
 
-/** @import { Object3D, InstancedMesh, BatchedMesh } from 'three' */
+/** @import { InstancedMesh, BatchedMesh } from 'three' */
 
 /** @typedef {InstancedMesh | BatchedMesh} InstanceParent */
 /** @typedef {Instance & Record<keyof typeof TRANSFORM_PROPS, number>} InstanceTarget */
@@ -237,19 +237,14 @@ class InstanceBinding {
     this.hasSetColor = 'setColorAt' in mesh;
     this.hasSetVisible = 'setVisibleAt' in mesh;
     this.hasGetVisible = 'getVisibleAt' in mesh;
-    /** @type {Object3D['onBeforeRender'] | null} */
-    this.userOnBeforeRender = mesh.onBeforeRender || null;
-    const chainedHandler = (renderer, scene, camera, geometry, material, group) => {
+    // Flush on the layers test that every renderer and raycaster runs before it reads the mesh.
+    // onBeforeRender runs after the instanceMatrix upload, so a flush there draws each write one render late.
+    const layers = mesh.layers;
+    const test = layers.test;
+    layers.test = (other) => {
       this.flush();
-      const userHandler = this.userOnBeforeRender;
-      if (userHandler) userHandler.call(mesh, renderer, scene, camera, geometry, material, group);
+      return test.call(layers, other);
     };
-    // Chain flush before the user handler, so mesh.onBeforeRender reads back the chained handler.
-    Object.defineProperty(mesh, 'onBeforeRender', {
-      configurable: true,
-      get: () => chainedHandler,
-      set: (fn) => { this.userOnBeforeRender = fn; },
-    });
   }
 
   allocateComposed() {

@@ -6,7 +6,28 @@ import {
   forEachChildren,
 } from '../dist/modules/core/helpers.js';
 
+import { engine } from '../dist/modules/index.js';
+
 export const { expect } = /** @type {any} */(globalThis).chai;
+
+/**
+ * Runs a test without the host frames. The test calls frame(tickable, time) to run the engine frame at a time in ms after the start of the tickable, the end of its delay.
+ * @param {(frame: (tickable: import('../dist/modules/index.js').Timer, time: Number) => void) => void} run
+ */
+export const withManualLoop = run => {
+  const { paused, useDefaultMainLoop, _lastTickTime, _deltaTime } = engine;
+  engine.pause();
+  engine.useDefaultMainLoop = false;
+  // A tickable starts at the host time and takes its first frame slot from the last frame of the engine, start both at the same time.
+  engine._lastTickTime = performance.now();
+  try {
+    run((tickable, time) => engine.update(tickable._startTime + time));
+  } finally {
+    // The frames of the test are later than the host time, a tickable of the next test reads them before the first host frame.
+    Object.assign(engine, { useDefaultMainLoop, _lastTickTime, _deltaTime });
+    if (!paused) engine.resume();
+  }
+}
 
 export const getChildAtIndex = (parent, index) => {
   let next = parent._head;

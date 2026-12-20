@@ -72,6 +72,57 @@ test('Continues from its scaled time after a stretch during playback', () => {
   assert.equal(target.x, 62);
 });
 
+test('Continues from its scaled time after a stretch during playback at a speed of 2', () => {
+  engine.useDefaultMainLoop = false;
+  const target = { x: 0 };
+  const animation = animate(target, { x: 100, duration: 1000, ease: 'linear', playbackRate: 2 });
+  time = animation._startTime + 300;
+  engine.update();
+  assert.equal(target.x, 60);
+  animation.stretch(2000);
+  time += 20;
+  engine.update();
+  // 600 of 1000 scales to 1200 of 2000, 20 ms later at a speed of 2 is 1240.
+  assert.equal(target.x, 62);
+});
+
+test('Continues from its scaled time after a stretch during playback at an engine speed of .5', () => {
+  engine.useDefaultMainLoop = false;
+  engine.speed = .5;
+  try {
+    const target = { x: 0 };
+    const animation = animate(target, { x: 100, duration: 1000, ease: 'linear' });
+    time = animation._startTime + 1200;
+    engine.update();
+    assert.equal(target.x, 60);
+    animation.stretch(2000);
+    time += 80;
+    engine.update();
+    // 600 of 1000 scales to 1200 of 2000, 80 ms later at an engine speed of .5 is 1240.
+    assert.equal(target.x, 62);
+  } finally {
+    engine.speed = 1;
+  }
+});
+
+test('Resumes an animation from its time at an engine speed of .5', () => {
+  engine.useDefaultMainLoop = false;
+  engine.speed = .5;
+  try {
+    const animation = animate({ x: 0 }, { x: 100, duration: 10000, ease: 'linear' });
+    time = animation._startTime + 400;
+    engine.update();
+    const currentTime = animation._currentTime;
+    animation.pause().resume();
+    time += 20;
+    engine.update();
+    // The 20 ms and the 12 ms head start of the resume at half speed.
+    assert.equal(Math.round((animation._currentTime - currentTime) * 1e6) / 1e6, 16);
+  } finally {
+    engine.speed = 1;
+  }
+});
+
 test('Ticks once when the engine updates twice in the millisecond of a late frame', () => {
   engine.useDefaultMainLoop = false;
   engine._lastTickTime = time;
@@ -122,7 +173,8 @@ test('Keeps the deltaTime of a timeline child negative on the way back of an alt
   const deltaTimes = [];
   createTimeline({ frameRate: 30, loop: 1, alternate: true }).add({ x: 0 }, { x: 100, duration: 96, ease: 'linear', onUpdate: self => deltaTimes.push(self.deltaTime) });
   for (let i = 0; i < 14; i++) { time += 16; engine.update(); }
-  assert.ok(deltaTimes.includes(32) && deltaTimes.includes(-32), `deltaTimes=${deltaTimes}`);
+  // The first update counts the 12 ms head start of the start, the turn at 96 ms splits one step of 32 ms into 20 and -12.
+  assert.deepEqual(deltaTimes, [44, 32, 20, -12, -32, -32, -20]);
 });
 
 test('Measures the first deltaTime of a delayed child with a frameRate from the last frame of its delay', () => {
@@ -375,7 +427,8 @@ test('Plays back an animation with a negative delay longer than its duration whe
   animation.reverse();
   frame(100);
   // Move back from the end of the reversed animation, not from the time that the delay skips past it.
-  assert.ok(target.x > 80 && target.x < 100, `x=${target.x}`);
+  // The 100 ms and the 12 ms head start of the start, back from the end of 1000 ms.
+  assert.equal(target.x, 88.8);
 });
 
 test('Plays a set before a later set of the same property after a revert', () => {
@@ -422,7 +475,8 @@ test('Holds a replaced value during the delay of its replacement and starts the 
   assert.equal(target.x, 30);
   time = first._startTime + 850;
   engine.update();
-  assert.ok(target.x > 10 && target.x < 20, `x=${target.x}`);
+  // The second animation is at 262 of its 500 ms, the 550 ms since its start and its 12 ms head start without its delay.
+  assert.equal(target.x, 14.28);
   assert.equal(first.paused, true);
   assert.equal(second.completed, false);
 });
@@ -494,7 +548,8 @@ test('Plays an animation again from its start on resume after a revert', () => {
   animation.resume();
   time += 16;
   engine.update();
-  assert.ok(target.y > 0 && target.y < 10, `y=${target.y}`);
+  // The 16 ms and the 12 ms head start of the resume, of 1000 ms.
+  assert.equal(Math.round(target.y * 1e6) / 1e6, 5.6);
   assert.deepEqual(log, ['begin', 'begin']);
   for (let i = 0; i < 70; i++) { time += 16; engine.update(); }
   assert.equal(target.y, 200);
@@ -514,7 +569,8 @@ test('Plays a completed animation again on restart and calls onBegin and onCompl
   assert.equal(target.y, 0);
   time += 150;
   engine.update();
-  assert.ok(target.y > 90 && target.y < 110, `y=${target.y}`);
+  // The 150 ms and the 12 ms head start of the restart, of 300 ms.
+  assert.equal(target.y, 108);
   time += 200;
   engine.update();
   assert.equal(target.y, 200);
@@ -547,6 +603,7 @@ test('Plays the earlier child first after a revert of a timeline without composi
   timeline.play();
   const values = [];
   for (let i = 0; i < 2; i++) { time += 16.67; engine.update(); values.push(Math.round(target.x * 100) / 100); }
+  // The 12 ms head start of the start and one frame of 16.67 ms, then one more frame.
   assert.deepEqual(values, [28.67, 45.34]);
   timeline.cancel();
 });
@@ -656,6 +713,23 @@ test('Keeps the time of the last frame when the speed changes between two frames
   assert.equal(Math.round((animation._currentTime - currentTime) * 1e6) / 1e6, 32);
 });
 
+test('Keeps the time of the last frame when the speed changes between two frames at an engine speed of .5', () => {
+  engine.speed = .5;
+  try {
+    const animation = animate({ x: 0 }, { x: 100, duration: 10000, ease: 'linear' });
+    frame(16);
+    frame(16);
+    const currentTime = animation._currentTime;
+    time += 8;
+    animation.speed = 2;
+    frame(8);
+    // The 16 ms since the last frame at a speed of 2 and an engine speed of .5.
+    assert.equal(Math.round((animation._currentTime - currentTime) * 1e6) / 1e6, 16);
+  } finally {
+    engine.speed = 1;
+  }
+});
+
 test('Keeps the time of the frame when a callback changes the speed after the frame timestamp', () => {
   let timestamp = time;
   let speed = 1;
@@ -677,6 +751,22 @@ test('Keeps the time of the last frame when the engine speed changes between two
     engine.speed = 2;
     frame(8);
     assert.equal(Math.round((animation._currentTime - currentTime) * 1e6) / 1e6, 32);
+  } finally {
+    engine.speed = 1;
+  }
+});
+
+test('Keeps the time of the last frame of an animation with a speed of 2 when the engine speed changes between two frames', () => {
+  const animation = animate({ x: 0 }, { x: 100, duration: 10000, ease: 'linear', playbackRate: 2 });
+  frame(16);
+  frame(16);
+  const currentTime = animation._currentTime;
+  try {
+    time += 8;
+    engine.speed = 2;
+    frame(8);
+    // The 16 ms since the last frame at the two speeds of 2.
+    assert.equal(Math.round((animation._currentTime - currentTime) * 1e6) / 1e6, 64);
   } finally {
     engine.speed = 1;
   }
@@ -731,6 +821,33 @@ test('Keeps the time of the last frame when an animation reverses between two fr
   assert.equal(Math.round((iterationTime - animation._iterationTime) * 1e6) / 1e6, 16);
 });
 
+test('Keeps the time of the last frame when an animation with a speed of 2 reverses between two frames', () => {
+  const animation = animate({ x: 0 }, { x: 100, duration: 1000, ease: 'linear', playbackRate: 2 });
+  frame(16);
+  frame(16);
+  const iterationTime = animation._iterationTime;
+  time += 8;
+  animation.reverse();
+  frame(8);
+  assert.equal(Math.round((iterationTime - animation._iterationTime) * 1e6) / 1e6, 32);
+});
+
+test('Keeps the time of the last frame when an animation reverses between two frames at an engine speed of .5', () => {
+  engine.speed = .5;
+  try {
+    const animation = animate({ x: 0 }, { x: 100, duration: 1000, ease: 'linear' });
+    frame(16);
+    frame(16);
+    const iterationTime = animation._iterationTime;
+    time += 8;
+    animation.reverse();
+    frame(8);
+    assert.equal(Math.round((iterationTime - animation._iterationTime) * 1e6) / 1e6, 8);
+  } finally {
+    engine.speed = 1;
+  }
+});
+
 test('Keeps the time of a timeline going up when it resumes after the timestamp of the next frame', () => {
   for (const [name, resume] of [
     ['resume', timeline => timeline.pause().resume()],
@@ -778,6 +895,7 @@ test('Starts an animation at its start after work that blocks a running loop', (
   const target = { x: 0 };
   animate(target, { x: 500, duration: 500, ease: 'linear' });
   frameAt(timestamp += 304);
+  // The 4 ms before the frame and the 12 ms head start of the start.
   assert.equal(target.x, 16);
 });
 
@@ -859,6 +977,20 @@ test('Holds a timer with a speed of 2 at an engine speed of .5 on a frame with a
   }
 });
 
+test('Holds a timer with a speed of .5 on a frame with a timestamp earlier than its resume', () => {
+  let timestamp = time;
+  const timer = createTimer({ duration: 10000, playbackRate: .5 });
+  for (let i = 0; i < 8; i++) frameAt(timestamp += 16);
+  const currentTime = timer._currentTime;
+  time = timestamp + 30;
+  timer.pause().resume();
+  // The time of the timer as an engine time at a speed of 1 is before this frame, which then moves the timer back.
+  frameAt(timestamp += 16, 20);
+  assert.equal(timer._currentTime, currentTime);
+  frameAt(timestamp += 16);
+  assert.equal(timer._currentTime, currentTime + 8);
+});
+
 test('Plays the animations backwards at a negative engine speed', () => {
   const target = { x: 0 };
   animate(target, { x: 1000, duration: 1000, ease: 'linear' });
@@ -911,7 +1043,8 @@ test('Updates at the new frameRate after the first update at that rate, at any f
     }
     const times = updateTimes.filter(updateTime => updateTime > changeTime);
     const intervals = times.slice(1).map((updateTime, i) => updateTime - times[i]);
-    assert.ok(intervals.every(interval => interval >= 32), `changeFrame=${changeFrame} intervals=${intervals}`);
+    // Each update takes the second frame of 16 ms after the last one, or the third when the second is too early for the slot of 33.33 ms.
+    assert.ok(intervals.every(interval => interval === 32 || interval === 48), `changeFrame=${changeFrame} intervals=${intervals}`);
     timer.cancel();
   }
 });

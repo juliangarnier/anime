@@ -1,6 +1,6 @@
 /**
  * Anime.js - core - CJS
- * @version v5.0.0
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -131,8 +131,10 @@ const getCSSValue = (target, propName, inlineValueStore) => {
     inlineValueStore.value = inlineStyles;
   }
   // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
-  const value = inlineStyles && (inlineStyles === 'auto' || !consts.keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[consts.proxyTargetSymbol] || target).getPropertyValue(propName);
-  return value === 'auto' ? '0' : value;
+  const value = inlineStyles && !consts.keywordTestRgx.test(inlineStyles) ? inlineStyles : getComputedStyle(target[consts.proxyTargetSymbol] || target).getPropertyValue(propName);
+  // Read an auto without a layout value as 0px for a length property, so a number gets the px unit.
+  // Keep 0 where CSS is missing, like in jsdom.
+  return value === 'auto' ? globalThis.CSS?.supports(propName, '1px') ? '0px' : '0' : value;
 };
 
 /**
@@ -242,10 +244,12 @@ const decomposeRawValue = rawValue => {
  * @param {String|Number} value
  */
 const setFromValue = (tween, value) => {
-  const { t, n, u, d } = decomposeRawValue(value);
+  const { t, n, u, o, d } = decomposeRawValue(value);
   // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
   if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => helpers.isUnd(d[i]) ? 0 : d[i]);
-  tween._fromNumber = u !== tween._unit && tween.target[consts.isDomSymbol] ? units.convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
+  // Apply a relative operator to the target value before the unit conversion like the constructor.
+  const number = o ? getRelativeValue(decomposeRawValue(getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType)).n, n, o) : n;
+  tween._fromNumber = u !== tween._unit && tween.target[consts.isDomSymbol] ? units.convertValueUnit(/** @type {DOMTarget} */(tween.target), number, u, tween._unit, t, true) : number;
 };
 
 /**

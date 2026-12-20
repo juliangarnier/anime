@@ -344,7 +344,7 @@ export class Timer extends Clock {
   }
 
   get iterationProgress() {
-    return clamp(round(this._iterationTime / this._iterationDuration, 10), 0, 1);
+    return clamp(round(this._iterationTime / this._iterationDuration, 10), 0, 1) || 0;
   }
 
   set iterationProgress(progress) {

@@ -200,7 +200,7 @@ export type TweenLookups = {
     [property: string]: Tween;
     [owner: symbol]: Target;
 };
-export type TweenParamValue = number | string | FunctionValue | EasingParam | TweakRegister;
+export type TweenParamValue = number | string | boolean | FunctionValue | EasingParam | TweakRegister;
 export type TweenPropValue = TweenParamValue | [TweenParamValue, TweenParamValue];
 export type TweenComposition = (string & {}) | "none" | "replace" | "blend" | compositionTypes;
 export type TweenParamsOptions = {
@@ -235,6 +235,16 @@ export type AnimationOptions = {
     playbackEase?: EasingParam;
 };
 export type AnimationParams = Record<string, TweenOptions | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>;
+/**
+ * A set value with the widget metadata of an editor. Anime sets its `to` and ignores the other keys.
+ */
+export type SetValueMetadata = {
+    min?: number;
+    max?: number;
+    step?: number;
+    options?: Array<number | string>;
+};
+export type SetParams = Record<string, TweenOptions | (TweenValues & SetValueMetadata) | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>;
 /**
  * Accepts:<br>
  * - `Number` - Absolute position in milliseconds (e.g., `500` places element at exactly 500ms)<br>

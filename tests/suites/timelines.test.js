@@ -1,6 +1,7 @@
 import {
   expect,
   getChildAtIndex,
+  withManualLoop,
 } from '../utils.js';
 
 import {
@@ -307,8 +308,7 @@ suite('Timelines', () => {
     expect($target.style.top).to.equal('');
     tl.seek(175);
     expect($target.style.transform).to.equal('translateX(175px)');
-    // expect($target.style.top).to.equal('25px');
-    expect($target.style.top).to.equal('');
+    expect($target.style.top).to.equal('25px');
     tl.seek(275);
     expect($target.style.transform).to.equal('translateX(95px)');
     tl.seek(375);
@@ -416,35 +416,31 @@ suite('Timelines', () => {
     expect($target2.style.opacity).to.equal('1');
   });
 
-  test('Correct tween playback with multiple timelines', resolve => {
+  test('Correct tween playback with multiple timelines', () => {
     const target = {x: 0};
-
-    setTimeout(() => {
-      const tl1 = createTimeline({
-        defaults: {
-          duration: 100,
-          ease: 'linear',
-        }
-      })
+    const parameters = {
+      defaults: {
+        duration: 100,
+        ease: 'linear',
+      }
+    };
+    withManualLoop(frame => {
+      const tl1 = createTimeline(parameters)
       .add(target, { x: 100 })
       .init();
-    }, 50)
-
-    setTimeout(() => {
-      const tl2 = createTimeline({
-        defaults: {
-          duration: 100,
-          ease: 'linear',
-        }
-      })
+      frame(tl1, 48);
+      expect(target.x).to.be.closeTo(48, 1e-6);
+      const tl2 = createTimeline(parameters)
       .add(target, { x: -100 })
       .init();
-    }, 100)
-
-    setTimeout(() => {
-      expect(target.x).to.lessThan(0);
-      resolve();
-    }, 150)
+      frame(tl2, 64);
+      // The second timeline takes x from the first at 48 and plays 64 ms to -100, 48 - 148 * .64.
+      expect(target.x).to.be.closeTo(-46.72, 1e-6);
+      // The first timeline has no property left to animate.
+      expect(tl1.paused).to.equal(true);
+      tl1.cancel();
+      tl2.cancel();
+    });
   });
 
   test('Timeline values', () => {
@@ -1677,6 +1673,11 @@ suite('Timelines', () => {
     .call(() => {}, 100);
     for (let i = 0; i < 3; i++) expect(getChildAtIndex(timeline, i).iterationDuration).to.equal(0);
     timeline.cancel();
+  });
+
+  test('Reads an iteration progress of 0 on a 0 ms timer', () => {
+    // A division by the zero length gives NaN.
+    expect(createTimer({ duration: 0, autoplay: false }).iterationProgress).to.equal(0);
   });
 
   test('Completes a looped timeline of calls at once when it reverses', () => {

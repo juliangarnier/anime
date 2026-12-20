@@ -1,6 +1,6 @@
 /**
  * Anime.js - ESM
- * @version v5.0.0
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -34,7 +34,7 @@ export { createDrawable } from './svg/drawable.js';
 export { createMotionPath } from './svg/motionpath.js';
 export { createSeededRandom, random, randomPick, shuffle } from './utils/random.js';
 export { cubicBezier } from './easings/cubic-bezier/index.js';
-export { eases } from './easings/eases/parser.js';
+export { eases, parseEaseString } from './easings/eases/parser.js';
 export { get, remove, set } from './utils/target.js';
 export { irregular } from './easings/irregular/index.js';
 export { keepTime, sync } from './utils/time.js';

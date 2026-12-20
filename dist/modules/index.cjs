@@ -1,6 +1,6 @@
 /**
  * Anime.js - CJS
- * @version v5.0.0
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -104,6 +104,7 @@ exports.randomPick = random.randomPick;
 exports.shuffle = random.shuffle;
 exports.cubicBezier = index$1.cubicBezier;
 exports.eases = parser.eases;
+exports.parseEaseString = parser.parseEaseString;
 exports.get = target.get;
 exports.remove = target.remove;
 exports.set = target.set;

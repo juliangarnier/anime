@@ -227,9 +227,6 @@ animate(instancedInstances, {
   ease: 'inOutSine',
 });
 
-// Assigning your own onBeforeRender keeps the auto-flush chain (the
-// adapter installs an accessor that stores user handlers separately);
-// no need to capture and call any previous handler.
 instanced.onBeforeRender = function () {
   instanced.position.y = 5 + Math.sin(performance.now() * 0.0015) * 0.6;
 };

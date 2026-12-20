@@ -3,6 +3,7 @@ import {
   getChildAtIndex,
   getTweenDelay,
   forEachChildren,
+  withManualLoop,
 } from '../utils.js';
 
 import {
@@ -22,144 +23,63 @@ import { registerAdapter } from '../../dist/modules/adapters/index.js';
 /** @import { JSAnimation } from '../../dist/modules/index.js' */
 
 suite('Controls', () => {
-  test('Alternate the direction of an animation', resolve => {
-    const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
-    let hasReversed = false;
-    animate($target, {
-      translateX: 100,
-      duration: 100,
-      delay: 50,
-      onUpdate: self => {
-        if (self.currentTime >= 100 * .75 && !hasReversed) {
-          hasReversed = true;
-          const timeStamp = self.currentTime;
-          self.alternate();
-          setTimeout(() => {
-            expect(self.currentTime).to.be.below(timeStamp);
-            resolve();
-          }, 33);
-        }
-      },
+  // Plays an animation to a time, alternates it from its onUpdate callback, then plays the frame where its mirrored clock reads the next time.
+  /**
+   * @param {import('../../dist/modules/index.js').AnimationParams} params
+   * @param {Number} time
+   * @param {Number} nextTime
+   */
+  const alternateAt = (params, time, nextTime) => {
+    /** @type {Array<Number|Boolean>} */
+    let state;
+    withManualLoop(frame => {
+      let hasReversed = false;
+      const animation = animate('#target-id', {
+        translateX: 100,
+        ...params,
+        onUpdate: self => {
+          if (!hasReversed && self.currentTime >= time) {
+            hasReversed = true;
+            self.alternate();
+          }
+        },
+      });
+      frame(animation, time);
+      frame(animation, nextTime);
+      state = [animation.currentTime, animation.iterationProgress, animation.currentIteration, animation.reversed];
+      animation.cancel();
     });
+    return state;
+  }
+
+  test('Alternate the direction of an animation', () => {
+    // The clock mirrors from 80 to 20, then plays 16 ms back from the progress of .8. Without the turn the state is [80, .8, 0, false].
+    expect(alternateAt({ duration: 100, delay: 50 }, 80, 36)).to.deep.equal([36, .64, 0, true]);
   });
 
-  test('Alternate the direction of a reversed animation', resolve => {
-    const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
-    let hasReversed = false;
-    animate($target, {
-      translateX: 100,
-      duration: 100,
-      delay: 50,
-      reversed: true,
-      onUpdate: self => {
-        if (!hasReversed) {
-          hasReversed = true;
-          const timeStamp = self.currentTime;
-          self.alternate();
-          setTimeout(() => {
-            expect(self.currentTime).to.be.above(timeStamp);
-            resolve();
-          }, 33);
-        }
-      },
-    });
+  test('Alternate the direction of a reversed animation', () => {
+    // The clock mirrors from 32 to 68, then plays 16 ms forward from the progress of .68. Without the turn the state is [84, .16, 0, true].
+    expect(alternateAt({ duration: 100, delay: 50, reversed: true }, 32, 84)).to.deep.equal([84, .84, 0, false]);
   });
 
-  test('Alternate the direction of a looped animation', resolve => {
-    const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
-    let hasReversed = false;
-    animate($target, {
-      translateX: 100,
-      duration: 100,
-      delay: 50,
-      loop: 3,
-      onUpdate: self => {
-        if (self.currentTime >= (100 * 2.5) && !hasReversed) {
-          hasReversed = true;
-          const timeStamp = self.currentTime;
-          self.alternate();
-          setTimeout(() => {
-            expect(self.currentTime).to.be.below(timeStamp);
-            expect(self.currentIteration).to.equal(1);
-            resolve();
-          }, 33);
-        }
-      },
-    });
+  test('Alternate the direction of a looped animation', () => {
+    // The clock mirrors from 250 to 150, then plays 16 ms back from the progress of .5. Without the turn the state is [250, .5, 2, false].
+    expect(alternateAt({ duration: 100, delay: 50, loop: 3 }, 250, 166)).to.deep.equal([166, .34, 1, true]);
   });
 
-  test('Alternate the direction of a looped alternate animation', resolve => {
-    const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
-    let hasReversed = false;
-    animate($target, {
-      translateX: 100,
-      duration: 100,
-      delay: 50,
-      loop: 3,
-      alternate: true,
-      onUpdate: self => {
-        if (self.currentTime >= (100 * 2.5) && !hasReversed) {
-          hasReversed = true;
-          const timeStamp = self.currentTime;
-          self.alternate();
-          setTimeout(() => {
-            expect(self.currentTime).to.be.below(timeStamp);
-            expect(self.currentIteration).to.equal(1);
-            resolve();
-          }, 33);
-        }
-      },
-    });
+  test('Alternate the direction of a looped alternate animation', () => {
+    // The clock mirrors from 250 to 150, then plays 16 ms back from the progress of .5. Without the turn the state is [250, .5, 2, false].
+    expect(alternateAt({ duration: 100, delay: 50, loop: 3, alternate: true }, 250, 166)).to.deep.equal([166, .34, 1, false]);
   });
 
-  test('Alternate the direction of a looped alternate reversed animation with odd iteration count', resolve => {
-    const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
-    let hasReversed = false;
-    animate($target, {
-      translateX: 100,
-      duration: 100,
-      delay: 50,
-      loop: 3,
-      alternate: true,
-      reversed: true,
-      onUpdate: self => {
-        if (self.currentTime >= (100 * 2.5) && !hasReversed) {
-          hasReversed = true;
-          const timeStamp = self.currentTime;
-          self.alternate();
-          setTimeout(() => {
-            expect(self.currentTime).to.be.below(timeStamp);
-            expect(self.currentIteration).to.equal(1);
-            resolve();
-          }, 33);
-        }
-      },
-    });
+  test('Alternate the direction of a looped alternate reversed animation with odd iteration count', () => {
+    // The clock mirrors from 250 to 150, then plays 16 ms forward from the progress of .5. Without the turn the state is [250, .5, 2, true].
+    expect(alternateAt({ duration: 100, delay: 50, loop: 3, alternate: true, reversed: true }, 250, 166)).to.deep.equal([166, .66, 1, true]);
   });
 
-  test('Alternate the direction of a looped alternate reversed animation with even iteration count', resolve => {
-    const $target = /** @type {HTMLElement} */(document.querySelector('#target-id'));
-    let hasReversed = false;
-    animate($target, {
-      translateX: 100,
-      duration: 100,
-      delay: 100,
-      loop: 2,
-      alternate: true,
-      reversed: true,
-      onUpdate: self => {
-        if (self.currentTime >= (100 * 1.5) && !hasReversed) {
-          hasReversed = true;
-          const timeStamp = self.currentTime;
-          self.alternate();
-          setTimeout(() => {
-            expect(self.currentTime).to.be.above(timeStamp);
-            expect(self.currentIteration).to.equal(1);
-            resolve();
-          }, 40);
-        }
-      },
-    });
+  test('Alternate the direction of a looped alternate reversed animation with even iteration count', () => {
+    // The clock stays at 150, the middle of the 300 ms, then plays 16 ms back from the progress of .5. Without the turn the state is [166, .66, 1, true].
+    expect(alternateAt({ duration: 100, delay: 100, loop: 2, alternate: true, reversed: true }, 150, 166)).to.deep.equal([166, .34, 1, false]);
   });
 
   test('Complete a timer', () => {
@@ -826,6 +746,94 @@ suite('Controls', () => {
     const refreshedToWidth = parseFloat($target.style.width);
     // To value should still be from + 100px (relative operator applied to new from)
     expect(refreshedToWidth).to.equal(refreshedFromWidth + 100);
+  });
+
+  test('Refresh relative from values against the target value', () => {
+    const target = { add: 12, subtract: 12, multiply: 12, unit: '12px' };
+    const animation1 = animate(target, {
+      add: [() => '+=1', 20],
+      subtract: [() => '-=1', 20],
+      multiply: { from: () => '*=2', to: 20 },
+      unit: [() => '+=2px', '20px'],
+      duration: 100,
+      autoplay: false
+    });
+    animation1.seek(0);
+    expect([target.add, target.subtract, target.multiply, target.unit]).to.deep.equal([13, 11, 24, '14px']);
+    animation1.seek(100);
+    animation1.refresh().seek(0);
+    // Ignoring the operators gives 1, 1, 2 and '2px'.
+    expect([target.add, target.subtract, target.multiply, target.unit]).to.deep.equal([21, 19, 40, '22px']);
+  });
+
+  test('Refresh a set of a relative function value', () => {
+    const target = { x: 12 };
+    const setter = utils.set(target, { x: () => '+=2' });
+    expect(target.x).to.equal(14);
+    setter.refresh();
+    // Ignoring the operator of the from value gives 4, applying it to both values gives 18.
+    expect(target.x).to.equal(16);
+    setter.seek(0);
+    // Keeping the target value as the from value gives 14.
+    expect(target.x).to.equal(16);
+  });
+
+  test('Refresh a set with one write', () => {
+    const writes = [];
+    let x = 0;
+    let value = 5;
+    const target = { get x() { return x; }, set x(v) { writes.push(v); x = v; } };
+    const setter = utils.set(target, { x: () => value });
+    value = 10;
+    writes.length = 0;
+    setter.refresh();
+    // Rendering the start before the end writes 10 twice.
+    expect(writes).to.deep.equal([10]);
+  });
+
+  test('Refresh a timeline without rendering a 0 ms child before its start', () => {
+    const target = { x: 0 };
+    let value = 5;
+    let updates = 0;
+    const tl = createTimeline({ autoplay: false })
+      .set(target, { x: () => value, onUpdate: () => updates++ }, 500);
+    tl.seek(0);
+    value = 10;
+    tl.refresh();
+    // Playing the child outside the timeline sets 10 and calls onUpdate at time 0.
+    expect([target.x, updates]).to.deep.equal([0, 0]);
+    tl.seek(600);
+    expect(target.x).to.equal(10);
+  });
+
+  test('Refresh a timeline 0 ms child that the playhead passed', () => {
+    const target = { x: 0 };
+    let value = 1;
+    let updates = 0;
+    const tl = createTimeline({ autoplay: false })
+      .add({ duration: 1000 })
+      .set(target, { x: () => value, onUpdate: () => updates++ }, 500);
+    tl.seek(800);
+    value = 2;
+    tl.refresh();
+    // Skipping every 0 ms child keeps 1 with no onUpdate call.
+    expect([target.x, updates]).to.deep.equal([2, 2]);
+  });
+
+  test('Refresh a timeline 0 ms child that a seek goes back over', () => {
+    const target = { x: 0 };
+    let value = 5;
+    const tl = createTimeline({ autoplay: false })
+      .add({ duration: 1000 })
+      .set(target, { x: () => value }, 500);
+    tl.seek(0);
+    value = 10;
+    tl.refresh();
+    tl.seek(800);
+    expect(target.x).to.equal(10);
+    tl.seek(100);
+    // Seeking back before the set restores the value from before it.
+    expect(target.x).to.equal(0);
   });
 
   test('Refresh a timeline', () => {

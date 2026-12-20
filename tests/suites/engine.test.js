@@ -1,5 +1,6 @@
 import {
   expect,
+  withManualLoop,
 } from '../utils.js';
 
 import {
@@ -31,25 +32,31 @@ function setDocumentHidden(hidden) {
 
 suite('Engine', () => {
 
-  test('Initial offset position should be properly calculated on cold start', resolve => {
-
-    setTimeout(() => {
+  test('Initial offset position should be properly calculated on cold start', () => {
+    engine.pause();
+    const { _lastTickTime, _startTime, _deltaTime } = engine;
+    const timeBeforeStart = performance.now();
+    // The last frame of the engine was 1 second before the start of the animation.
+    engine._startTime = engine._lastTickTime = timeBeforeStart - 1000;
+    /** @type {import('../../dist/modules/index.js').JSAnimation} */
+    let animation2;
+    try {
       const animation1 = animate('#target-id', {
         x: 100,
         duration: 20,
-        onComplete: () => {
-          const animation2 = animate('#target-id', {
-            x: 100,
-            duration: 20,
-          });
-          expect(animation1._offset).to.be.above(50); // Above the setTimeout value
-          expect(animation1._offset).to.be.below(animation2._offset); // Below animation2._offset
-          expect(animation2._offset).to.be.above(animation1._offset);
-          resolve();
-        }
+        onComplete: () => animation2 = animate('#target-id', { x: 100, duration: 20 }),
       });
-    }, 50);
-
+      const timeAfterStart = performance.now();
+      // The offset is the time of the start, 0 is the time of the last frame.
+      expect(animation1._offset).to.be.within(1000, 1000 + timeAfterStart - timeBeforeStart);
+      // The frame completes the first animation, the second one starts at the time of this frame.
+      engine.update(animation1._startTime + 50);
+      expect(animation1._offset).to.be.below(animation2._offset);
+      animation2.cancel();
+    } finally {
+      Object.assign(engine, { _lastTickTime, _startTime, _deltaTime });
+      engine.resume();
+    }
   });
 
   test('Set useDefaultMainLoop to false should prevent animations from running', async () => {
@@ -133,8 +140,8 @@ suite('Engine', () => {
       expect(renders).to.equal(0);
       setDocumentHidden(false);
       expect(engine.paused).to.equal(false);
-      await new Promise(requestAnimationFrame);
-      await new Promise(requestAnimationFrame);
+      // A host frame that starts before the show, and the next one when it starts less than half an engine frame after the show, do not update the animation.
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
       expect(renders).to.be.above(0);
       expect(animation.currentTime).to.be.below(300);
     } finally {
@@ -189,51 +196,61 @@ suite('Engine', () => {
 
     engine.precision = 1;
 
-    const [ $target ] = utils.$('#target-id');
+    try {
 
-    const initialTransformString = 'translateX(0.12345px) scale(0.12345)';
+      const [ $target ] = utils.$('#target-id');
 
-    $target.style.transform = initialTransformString;
+      const initialTransformString = 'translateX(0.12345px) scale(0.12345)';
 
-    const animation = animate($target, {
-      x: 2.12345,
-      scale: 2.12345,
-      ease: 'linear',
-      autoplay: false,
-      duration: 500,
-    });
+      $target.style.transform = initialTransformString;
 
-    expect($target.style.transform).to.equal(initialTransformString);
-    animation.seek(250);
-    expect($target.style.transform).to.equal('translateX(1.1px) scale(1.1)');
-    animation.seek(500);
-    expect($target.style.transform).to.equal('translateX(2.12345px) scale(2.12345)');
+      const animation = animate($target, {
+        x: 2.12345,
+        scale: 2.12345,
+        ease: 'linear',
+        autoplay: false,
+        duration: 500,
+      });
 
-    engine.precision = defaultPrecision;
+      expect($target.style.transform).to.equal(initialTransformString);
+      animation.seek(250);
+      expect($target.style.transform).to.equal('translateX(1.1px) scale(1.1)');
+      animation.seek(500);
+      expect($target.style.transform).to.equal('translateX(2.12345px) scale(2.12345)');
+
+    } finally {
+      engine.precision = defaultPrecision;
+    }
 
   });
 
-  test('Changing the time unit should affect duration values', resolve => {
+  test('Changing the time unit should affect duration values', () => {
 
     const defaultUnit = engine.timeUnit;
     const defaultDuration = /** @type {Number}  */(engine.defaults.duration);
 
     engine.timeUnit = 's';
 
-    expect(engine.defaults.duration).to.equal(defaultDuration * .001);
+    try {
 
-    const animation = animate('#target-id', {
-      x: 100,
-      ease: 'linear',
-      duration: .75,
-    });
+      expect(engine.defaults.duration).to.equal(defaultDuration * .001);
 
-    setTimeout(() => {
-      expect(animation.currentTime).to.be.above(.1);
-      expect(animation.currentTime).to.be.below(.75);
-      resolve();
+      withManualLoop(frame => {
+        const animation = animate('#target-id', {
+          x: 100,
+          ease: 'linear',
+          duration: .75,
+        });
+        frame(animation, 150);
+        // 150 ms of the .75 second, a duration in ms ends before this frame.
+        expect(animation.currentTime).to.equal(.15);
+        expect(utils.get('#target-id', 'x', false)).to.equal(20);
+        animation.cancel();
+      });
+
+    } finally {
       engine.timeUnit = defaultUnit;
-    }, 150)
+    }
 
   });
 

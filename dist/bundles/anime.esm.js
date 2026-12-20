@@ -1,6 +1,6 @@
 /**
  * Anime.js - ESM bundle
- * @version v5.0.0
+ * @version v5.1.0
  * @license MIT
  * @copyright 2026 - Julian Garnier
  */
@@ -270,7 +270,7 @@
 // JSAnimation types
 
 /**
- * @typedef {Number|String|FunctionValue|EasingParam|TweakRegister} TweenParamValue
+ * @typedef {Number|String|Boolean|FunctionValue|EasingParam|TweakRegister} TweenParamValue
  */
 
 /**
@@ -340,6 +340,19 @@
 // TODO: Currently setting TweenModifier to the intersected Record<> makes the FunctionValue type target param any if only one parameter is set
 /**
  * @typedef {Record<String, TweenOptions | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>} AnimationParams
+ */
+
+/**
+ * A set value with the widget metadata of an editor. Anime sets its `to` and ignores the other keys.
+ * @typedef {Object} SetValueMetadata
+ * @property {Number} [min]
+ * @property {Number} [max]
+ * @property {Number} [step]
+ * @property {Array<Number|String>} [options]
+ */
+
+/**
+ * @typedef {Record<String, TweenOptions | (TweenValues & SetValueMetadata) | Callback<JSAnimation> | TweenModifier | boolean | PercentageKeyframes | DurationKeyframes | ScrollObserver> & TimerOptions & AnimationOptions & TweenParamsOptions & TickableCallbacks<JSAnimation> & RenderableCallbacks<JSAnimation>} SetParams
  */
 
 // Timeline types
@@ -924,7 +937,7 @@ const makeTweakable = (type, name, fn) => function() {
 
 // The build writes the package version in place of the placeholder, the type stays a string.
 /** @type {string} */
-const version = '5.0.0';
+const version = '5.1.0';
 
 const globalVersions = { version, engine: null };
 
@@ -1764,8 +1777,10 @@ const getCSSValue = (target, propName, inlineValueStore) => {
     inlineValueStore.value = inlineStyles;
   }
   // Read a keyword like red or transparent from the computed style, which resolves it to a value the parser reads.
-  const value = inlineStyles && (inlineStyles === 'auto' || !keywordTestRgx.test(inlineStyles)) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
-  return value === 'auto' ? '0' : value;
+  const value = inlineStyles && !keywordTestRgx.test(inlineStyles) ? inlineStyles : getComputedStyle(target[proxyTargetSymbol] || target).getPropertyValue(propName);
+  // Read an auto without a layout value as 0px for a length property, so a number gets the px unit.
+  // Keep 0 where CSS is missing, like in jsdom.
+  return value === 'auto' ? globalThis.CSS?.supports(propName, '1px') ? '0px' : '0' : value;
 };
 
 /**
@@ -1875,10 +1890,12 @@ const decomposeRawValue = rawValue => {
  * @param {String|Number} value
  */
 const setFromValue = (tween, value) => {
-  const { t, n, u, d } = decomposeRawValue(value);
+  const { t, n, u, o, d } = decomposeRawValue(value);
   // Fill the numbers that the value lacks with 0 like the constructor, a number value has none.
   if (d) tween._fromNumbers = tween._toNumbers.map((/** @type {Number} */_, /** @type {Number} */i) => isUnd(d[i]) ? 0 : d[i]);
-  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), n, u, tween._unit, t, true) : n;
+  // Apply a relative operator to the target value before the unit conversion like the constructor.
+  const number = o ? getRelativeValue(decomposeRawValue(getOriginalAnimatableValue(tween.target, tween.property, tween._tweenType)).n, n, o) : n;
+  tween._fromNumber = u !== tween._unit && tween.target[isDomSymbol] ? convertValueUnit(/** @type {DOMTarget} */(tween.target), number, u, tween._unit, t, true) : number;
 };
 
 /**
@@ -3451,7 +3468,7 @@ class Timer extends Clock {
   }
 
   get iterationProgress() {
-    return clamp$1(round$1(this._iterationTime / this._iterationDuration, 10), 0, 1);
+    return clamp$1(round$1(this._iterationTime / this._iterationDuration, 10), 0, 1) || 0;
   }
 
   set iterationProgress(progress) {
@@ -3848,6 +3865,8 @@ const eases = (/*#__PURE__ */ (() => {
 const easesLookups = Object.create(null);
 
 /**
+ * Returns the easing function of an ease string like 'outQuad' or 'out(3)'. A string with no
+ * built in ease, like 'steps(4)', returns eases.none, a linear ease.
  * @param  {String} string
  * @return {EasingFunction}
  */
@@ -3876,6 +3895,14 @@ const inlineValueStore = Object.create(null);
 inlineValueStore.value = noOriginalValueSymbol;
 
 let JSAnimationId = 0;
+
+/**
+ * Reads the number of a boolean tween back as a boolean. The value flips at half of the tween,
+ * like a discrete CSS value.
+ * @param {Number} value
+ * @return {Boolean}
+ */
+const toBoolean = value => value >= .5;
 
 /**
  * Divides the duration of an animation between its keyframes
@@ -4053,7 +4080,8 @@ const refreshTweens = animation => {
     const toFunc = tween._toFunc;
     const fromFunc = tween._fromFunc;
     // Treat noop as a literal start value so only a real _fromFunc runs again.
-    const hasFromFunc = fromFunc && fromFunc !== noop;
+    // Resolve a set value as a to value, its from value takes the result.
+    const hasFromFunc = fromFunc && fromFunc !== noop && fromFunc !== toFunc;
     if (toFunc || hasFromFunc) {
       // Set NaN so the tween writes its new values at the next render.
       tween._currentTime = NaN;
@@ -4079,11 +4107,16 @@ const refreshTweens = animation => {
         tween._strings = cloneArray(s);
         // Make sure to apply relative operators https://github.com/juliangarnier/anime/issues/1025
         tween._toNumber = o ? getRelativeValue(tween._fromNumber, n, o) : n;
+        if (fromFunc === toFunc) {
+          tween._fromNumber = tween._toNumber;
+          tween._fromNumbers = cloneArray(tween._toNumbers);
+        }
       }
     }
   });
   // This forces setter animations to render once
-  if (animation._duration === minValue) animation.restart();
+  // Skip a child that the timeline has not reached, its timeline writes its values at its start.
+  if (animation._duration === minValue && !(animation.parent && animation._currentTime < 0)) animation.reset(true).resume();
 };
 
 class JSAnimation extends Timer {
@@ -4187,7 +4220,8 @@ class JSAnimation extends Timer {
           let firstToValue;
           let hasFirstFrameValues = false;
 
-          if (fastSet && !isPropValueArray) {
+          const isSetValue = fastSet && !isPropValueArray && !isObj(propValue);
+          if (isSetValue) {
             firstFromValue = firstToValue = propValue;
             hasFirstFrameValues = true;
           }
@@ -4272,8 +4306,6 @@ class JSAnimation extends Timer {
             const tweenEasing = hasSpring ? /** @type {Spring} */(keyEasing).ease : keyEasing;
             // Calculate default individual keyframe duration by dividing the tl of keyframes
             const tweenDuration = hasSpring ? /** @type {Spring} */(keyEasing)._settlingDuration : toMs(getFunctionValue(setValue(key?.duration, (l > 1 ? getKeyframeDuration(getFunctionValue(tDuration, target, ti, tl, prevSiblingTween), tweenIndex, l) : tDuration)), target, ti, tl, prevSiblingTween));
-            // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
-            const tweenModifier = key?.modifier || tModifier;
             const hasFromValue = !isUnd(tweenFromValue);
             const hasToValue = isFirstFrameValues || !isUnd(tweenToValue);
             const isFromToArray = isArr(tweenToValue);
@@ -4300,15 +4332,19 @@ class JSAnimation extends Timer {
             let fromStrings, toStrings;
             /** @type {InlineValueStore['value']} */
             let inlineValue = noOriginalValueSymbol;
+            let toValue = tweenToValue;
             if (isFromToValue) {
               const fromValue = isFirstFrameValues ? firstFromValue : isFromToArray ? tweenToValue[0] : tweenFromValue;
               const fromValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(fromValue, target, ti, tl, prevSiblingTween) : null;
               if (fromValueFunc) fromFunc = fromValueFunc;
-              ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposeRawValue(fromValueFunc ? fromValueFunc() : fromValue));
-              const toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
-              const toValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(toValue, target, ti, tl, prevSiblingTween) : null;
+              const resolvedFromValue = fromValueFunc ? fromValueFunc() : fromValue;
+              ({ t: fromType, n: fromNumber, u: fromUnit, o: fromOperator, d: fromNumbers, s: fromStrings } = decomposeRawValue(resolvedFromValue));
+              toValue = isFirstFrameValues ? firstToValue : isFromToArray ? tweenToValue[1] : tweenToValue;
+              // Share the resolver of a set value, so refresh resolves the value once for both ends.
+              const toValueFunc = isSetValue ? fromValueFunc : isFirstFrameValues || isFromToArray ? getValueResolver(toValue, target, ti, tl, prevSiblingTween) : null;
               if (toValueFunc) toFunc = toValueFunc;
-              ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(toValueFunc ? toValueFunc() : toValue));
+              toValue = isSetValue ? resolvedFromValue : toValueFunc ? toValueFunc() : toValue;
+              ({ t: toType, n: toNumber, u: toUnit, o: toOperator, d: toNumbers, s: toStrings } = decomposeRawValue(toValue));
               // Needed to force an inline style registration
               // Capture originalValue only once so later keyframes do not replace the value used for restoration.
               const originalValue = prevTween ? undefined : getOriginalAnimatableValue(target, propName, tweenType, inlineValueStore);
@@ -4367,7 +4403,8 @@ class JSAnimation extends Timer {
             }
 
             if (toOperator) {
-              toNumber = getRelativeValue(fromNumber, toNumber, toOperator);
+              // A set value is its own from value, so its operator applies once.
+              toNumber = isSetValue ? fromNumber : getRelativeValue(fromNumber, toNumber, toOperator);
             }
 
             // Values homogenization in cases of type difference between "from" and "to"
@@ -4415,6 +4452,10 @@ class JSAnimation extends Timer {
                 fromStrings = cloneArray(toStrings);
               }
             }
+
+            // Modifiers are treated differently and don't accept function based value to prevent having to pass a function wrapper
+            // A boolean stays a boolean on a target that holds script values. CSS has no boolean, a style keeps 1 and 0.
+            const tweenModifier = key?.modifier || (typeof toValue === 'boolean' && (tweenType === tweenTypes.OBJECT || tweenType === tweenTypes.ATTRIBUTE) ? toBoolean : tModifier);
 
             // Tween factory
 
@@ -5180,7 +5221,7 @@ class Timeline extends Timer {
 
   /**
    * @param  {TargetsParam} targets
-   * @param  {AnimationParams} parameters
+   * @param  {SetParams} parameters
    * @param  {TimelinePosition|StaggerFunction<Number|String>|TweakRegister} [position]
    * @return {this}
    */
@@ -6124,7 +6165,7 @@ function get(targetSelector, propName, unit) {
 
 /**
  * @param  {TargetsParam} targets
- * @param  {AnimationParams} parameters
+ * @param  {SetParams} parameters
  * @return {JSAnimation}
  */
 const set = (targets, parameters) => {
@@ -8038,9 +8079,7 @@ class ScrollObserver {
     /** @type {Boolean} */
     this.isInView = false;
     /** @type {Boolean} */
-    this.forceEnter = false;
-    /** @type {Boolean} */
-    this.hasEntered = false;
+    this.isEdgeInView = true;
     /** @type {Number} */
     this.offset = 0;
     /** @type {Number} */
@@ -8400,9 +8439,10 @@ class ScrollObserver {
     const scroll = this.scroll;
     const isBefore = scroll <= this.offsetStart;
     const isAfter = scroll >= this.offsetEnd;
-    const isInView = !isBefore && !isAfter;
+    const isInside = !isBefore && !isAfter;
     const isOnTheEdge = scroll === this.offsetStart || scroll === this.offsetEnd;
-    const forceEnter = !this.hasEntered && isOnTheEdge;
+    // Count an edge as in view until the scroll is inside or leaves, so a scroll that stops on an edge before the target was in view gets its onLeave
+    const isInView = isInside || isOnTheEdge && this.isEdgeInView;
     const $debug = this._debug && this.$debug;
     let hasUpdated = false;
     let syncCompleted = false;
@@ -8441,28 +8481,23 @@ class ScrollObserver {
     }
 
     // Trigger enter callbacks if already in view or when entering the view
-    if ((isInView && !this.isInView) || (forceEnter && !this.forceEnter && !this.hasEntered)) {
-      if (isInView) this.isInView = true;
-      if (!this.forceEnter || !this.hasEntered) {
-        if ($debug && isInView) $debug.style.zIndex = `${this.container.zIndex++}`;
-        this.onSyncEnter(this);
-        this.onEnter(this);
-        if (this.backward) {
-          this.onSyncEnterBackward(this);
-          this.onEnterBackward(this);
-        } else {
-          this.onSyncEnterForward(this);
-          this.onEnterForward(this);
-        }
-        this.hasEntered = true;
-        if (forceEnter) this.forceEnter = true;
-      } else if (isInView) {
-        this.forceEnter = false;
+    if (isInView && !this.isInView) {
+      this.isInView = true;
+      if ($debug) $debug.style.zIndex = `${this.container.zIndex++}`;
+      this.onSyncEnter(this);
+      this.onEnter(this);
+      if (this.backward) {
+        this.onSyncEnterBackward(this);
+        this.onEnterBackward(this);
+      } else {
+        this.onSyncEnterForward(this);
+        this.onEnterForward(this);
       }
     }
 
-    if (isInView || !isInView && this.isInView) {
+    if (isInside || !isInView && this.isInView) {
       hasUpdated = true;
+      this.isEdgeInView = false;
     }
 
     if (hasUpdated) {
@@ -8881,6 +8916,7 @@ var index$3 = /*#__PURE__*/Object.freeze({
   eases: eases,
   irregular: irregular,
   linear: linear,
+  parseEaseString: parseEaseString,
   spring: spring,
   steps: steps
 });
@@ -12521,4 +12557,4 @@ var index = /*#__PURE__*/Object.freeze({
   splitText: splitText
 });
 
-export { registerTargets as $, Animatable, AutoLayout, Draggable, JSAnimation, Scope, ScrollObserver, Spring, TextSplitter, Timeline, Timer, WAAPIAnimation, addChild, animate, clamp, cleanInlineStyles, createAnimatable, createDraggable, createDrawable, createLayout, createMotionPath, createScope, createSeededRandom, createSpring, createTimeline, createTimer, cubicBezier, damp, degToRad, eases, index$3 as easings, engine, forEachChildren, get, globals, irregular, keepTime, lerp, linear, mapRange, morphTo, onScroll, padEnd, padStart, convertColorStringValuesToRgbaArray as parseColor, radToDeg, random, randomPick, refreshTweens, remove, removeChild, round, roundPad, scrambleText, scrollContainers, set, shuffle, snap, split, splitText, spring, stagger, steps, stretchAnimation, index$1 as svg, sync, index as text, index$2 as utils, version, waapi, wrap };
+export { registerTargets as $, Animatable, AutoLayout, Draggable, JSAnimation, Scope, ScrollObserver, Spring, TextSplitter, Timeline, Timer, WAAPIAnimation, addChild, animate, clamp, cleanInlineStyles, createAnimatable, createDraggable, createDrawable, createLayout, createMotionPath, createScope, createSeededRandom, createSpring, createTimeline, createTimer, cubicBezier, damp, degToRad, eases, index$3 as easings, engine, forEachChildren, get, globals, irregular, keepTime, lerp, linear, mapRange, morphTo, onScroll, padEnd, padStart, convertColorStringValuesToRgbaArray as parseColor, parseEaseString, radToDeg, random, randomPick, refreshTweens, remove, removeChild, round, roundPad, scrambleText, scrollContainers, set, shuffle, snap, split, splitText, spring, stagger, steps, stretchAnimation, index$1 as svg, sync, index as text, index$2 as utils, version, waapi, wrap };
