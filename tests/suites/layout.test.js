@@ -40,6 +40,24 @@ suite('Layouts', () => {
     globals.defaults.muted = previousMuted;
   });
 
+  test('Does not pin descendants of inlined elements during layout transitions', () => {
+    const $root = mount(`
+      <div style="position:relative;width:300px">
+        <div class="spacer" hidden style="height:20px"></div>
+        <div class="block">My name is <span class="chip" style="display:inline-flex"><span class="chip-label">Ada</span></span> and I design tools.</div>
+      </div>
+    `);
+    const $spacer = /** @type {HTMLElement} */($root.querySelector('.spacer'));
+    const $chip = /** @type {HTMLElement} */($root.querySelector('.chip'));
+    const $label = /** @type {HTMLElement} */($root.querySelector('.chip-label'));
+    const layout = createTestLayout($root, { children: ['.spacer', '.block', '.chip', '.chip-label'], ease: 'linear' });
+    const transition = layout.update(() => { $spacer.hidden = false; }, { autoplay: false, duration: 100 });
+
+    expect($chip.style.position).to.equal('');
+    expect($label.style.position).to.equal('');
+    transition.complete();
+  });
+
   for (const level of ['definition', 'transition']) test(`Ignores unsupported muting on the layout ${level}`, () => {
     const $root = mount('<div style="width:100px;height:100px"></div>');
     // Pass an unsupported option to check JavaScript callers.
