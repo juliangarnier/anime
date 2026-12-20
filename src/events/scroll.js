@@ -44,6 +44,10 @@ import {
 } from '../timer/timer.js';
 
 import {
+  Timeline,
+} from '../timeline/timeline.js';
+
+import {
   engine,
 } from '../engine/engine.js';
 
@@ -92,12 +96,6 @@ import {
  * @import {
  *   WAAPIAnimation,
  * } from '../waapi/waapi.js'
-*/
-
-/**
- * @import {
- *   Timeline,
- * } from '../timeline/timeline.js'
 */
 
 /**
@@ -416,6 +414,25 @@ const getAnimationDomTarget = linked => {
   return $linkedTarget;
 }
 
+/**
+ * @param {Timeline} timeline
+ * @return {HTMLElement}
+ */
+const getTimelineDomTarget = timeline => {
+  let $target;
+  forEachChildren(timeline, (/** @type {JSAnimation} */child) => {
+    if (child.targets && !$target) $target = getAnimationDomTarget(child);
+  });
+  return $target;
+}
+
+/** @param {ScrollObserver} observer */
+const resolvePendingTarget = observer => {
+  const target = observer._params.target;
+  if (target || isStr(target)) return /** @type {HTMLElement} */(parseTargets(target)[0]);
+  return observer.linked instanceof Timeline ? getTimelineDomTarget(observer.linked) : null;
+};
+
 let scrollerIndex = 0;
 
 const debugColors = ['#B7FF54', '#FF4B4B'];
@@ -536,8 +553,8 @@ export class ScrollObserver {
     sync(() => {
       if (this.reverted) return;
       if (!this.target) {
-        const target = /** @type {HTMLElement} */(parseTargets(parameters.target)[0]);
-        this.target = target || doc.body;
+        // Chained timeline children may not have existed when link() first ran.
+        this.target = resolvePendingTarget(this) || doc.body;
         this.refresh();
       }
     });
@@ -556,21 +573,16 @@ export class ScrollObserver {
         /** @type {WAAPIAnimation} */(linked).persist = true;
       }
       // Try to use a target of the linked object if no target parameters specified
-      if (!this._params.target) {
-        /** @type {HTMLElement} */
-        let $linkedTarget;
-        if (!isUnd(/** @type {JSAnimation} */(linked).targets)) {
-          $linkedTarget = getAnimationDomTarget(/** @type {JSAnimation} */(linked));
-        } else {
-          forEachChildren(/** @type {Timeline} */(linked), (/** @type {JSAnimation} */child) => {
-            if (child.targets && !$linkedTarget) {
-              $linkedTarget = getAnimationDomTarget(/** @type {JSAnimation} */(child));
-            }
-          });
+      const target = this._params.target;
+      if (!target) {
+        const isTimeline = linked instanceof Timeline;
+        const animation = /** @type {JSAnimation} */(linked);
+        const $linkedTarget = isTimeline ? getTimelineDomTarget(linked) : animation.targets && getAnimationDomTarget(animation);
+        // Only defer the initial body fallback for a timeline that can gain children before the next frame.
+        if (!isTimeline || $linkedTarget || this.target || isStr(target)) {
+          this.target = $linkedTarget || doc.body;
+          this.refresh();
         }
-        // Fallback to body if no target found
-        this.target = $linkedTarget || doc.body;
-        this.refresh();
       }
     }
     return this;
@@ -594,6 +606,14 @@ export class ScrollObserver {
   }
 
   refresh() {
+    if (!this.target) {
+      // Only resolve inferred timeline targets early. Explicit targets initialize on the next frame.
+      const linked = this.linked;
+      if (this._params.target || !(linked instanceof Timeline)) return this;
+      const $target = getTimelineDomTarget(linked);
+      if (!$target) return this;
+      this.target = $target;
+    }
     // This flag is used to prevent running handleScroll() outside of this.refresh() with values not yet calculated
     this.ready = true;
     this.reverted = false;
@@ -739,9 +759,10 @@ export class ScrollObserver {
   }
 
   updateBounds() {
+    const $target = this.target;
+    if (!$target) return;
     if (this._debug && this.$debug) this.$debug.style.display = 'none';
     let stickys;
-    const $target = this.target;
     const container = this.container;
     const isHori = this.horizontal;
     const linked = this.linked;
