@@ -81,6 +81,7 @@ import {
  */
 export const stagger = (val, params = {}) => {
   let values = [];
+  let cachedTotal = 0;
   let maxValue = 0;
   const from = params.from;
   const reversed = params.reversed;
@@ -109,7 +110,10 @@ export const stagger = (val, params = {}) => {
     const staggerIndex = isNum(customIndex) || isStr(customIndex) && isNum(+customIndex) ? +customIndex : i;
     if (fromCenter) fromIndex = (total - 1) / 2;
     if (fromLast) fromIndex = total - 1;
-    if (!values.length) {
+    if (total !== cachedTotal) {
+      cachedTotal = total;
+      values = [];
+      maxValue = 0;
       for (let index = 0; index < total; index++) {
         if (!grid) {
           values.push(abs(fromIndex - index));
