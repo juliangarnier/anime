@@ -7,6 +7,17 @@ import {
 import { animate, stagger, createTimeline } from '../../dist/modules/index.js';
 
 suite('Stagger', () => {
+  test('Recomputes delays when a stagger is reused with a different target count', () => {
+    const delay = stagger(100);
+    [2, 4, 2].forEach(total => {
+      const targets = Array.from({ length: total }, () => ({ x: 0 }));
+      const animation = animate(targets, { x: 100, duration: 100, delay, autoplay: false });
+      for (let i = 0; i < total; i++) {
+        expect(getTweenDelay(getChildAtIndex(animation, i))).to.equal(i * 100);
+      }
+    });
+  });
+
   test('Increase each values by a specific value for each elements', () => {
     const animation = animate('.target-class', {
       translateX: 100,
