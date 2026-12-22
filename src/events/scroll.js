@@ -99,6 +99,8 @@ import {
 const getMaxViewHeight = () => {
   const $el = doc.createElement('div');
   doc.body.appendChild($el);
+  // Browsers without lvh support ignore the second value and keep the first one
+  $el.style.height = '100vh';
   $el.style.height = '100lvh';
   const height = $el.offsetHeight;
   doc.body.removeChild($el);

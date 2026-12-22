@@ -24,4 +24,29 @@ suite('Scroll', () => {
     animation.revert();
     expect(scrollContainers.get($container)).to.equal(undefined);
   });
+
+  test('Window container height should fall back to vh when lvh is not supported', () => {
+    const observer = onScroll({ target: '#target-id' });
+    const container = observer.container;
+    const createElement = document.createElement;
+    // Simulates a browser that drops declarations using the lvh unit
+    document.createElement = function(...args) {
+      const $el = createElement.apply(document, args);
+      const set = (style, prop, value) => {
+        if (!`${value}`.includes('lvh')) style[prop] = value;
+        return true;
+      };
+      Object.defineProperty($el, 'style', { value: new Proxy($el.style, { set }) });
+      return $el;
+    };
+    try {
+      container.updateBounds();
+    } finally {
+      document.createElement = createElement;
+    }
+    const { winHeight, height } = container;
+    observer.revert();
+    expect(winHeight).to.equal(window.innerHeight);
+    expect(height).to.equal(window.innerHeight);
+  });
 });
