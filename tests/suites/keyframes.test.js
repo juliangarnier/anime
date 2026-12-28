@@ -27,6 +27,20 @@ suite('Keyframes', () => {
     }
   });
 
+  test('Zero-duration first keyframe uses its value as the start value', () => {
+    const animation = animate('#target-id', {
+      opacity: [
+        { to: 0, duration: 0 },
+        { to: 1, duration: 500 },
+      ],
+      autoplay: false,
+    });
+
+    expect(getChildAtIndex(animation, 0)._fromNumber).to.equal(0);
+    expect(getChildAtIndex(animation, 0)._toNumber).to.equal(0);
+    expect(document.querySelector('#target-id').style.opacity).to.equal('0');
+  });
+
   test('An array of one raw value should be considered as a simple value', () => {
     const animation = animate('#target-id', {
       translateX: [50],
