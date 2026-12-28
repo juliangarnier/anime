@@ -537,12 +537,13 @@ export class JSAnimation extends Timer {
             const hasFromValue = !isUnd(tweenFromValue);
             const hasToValue = isFirstFrameValues || !isUnd(tweenToValue);
             const isFromToArray = isArr(tweenToValue);
-            const isFromToValue = isFirstFrameValues || isFromToArray || (hasFromValue && hasToValue);
+            const isZeroDurationKeyframe = !!keyframes && !isUnd(key) && isUnd(key.from) && key.duration === 0 && hasToValue && !isFromToArray;
+            const isFromToValue = isFirstFrameValues || isFromToArray || (hasFromValue && hasToValue) || isZeroDurationKeyframe;
             // prevTween skips muted keyframes, so only the index tells a first keyframe from a later one.
             const tweenStartTime = tweenIndex ? lastTweenChangeEndTime + tweenDelay : tweenDelay;
 
             // Force a onRender callback if the animation contains at least one from value and autoplay is set to false
-            if (!shouldTriggerRender && !tweenMuted && (hasFromValue || isFromToArray || isFirstFrameValues)) shouldTriggerRender = 1;
+            if (!shouldTriggerRender && !tweenMuted && (hasFromValue || isFromToArray || isFirstFrameValues || isZeroDurationKeyframe)) shouldTriggerRender = 1;
 
             let prevSibling = prevTween;
             if (!prevTween && tweenComposition !== compositionTypes.none) prevSibling = getPreviousSibling(target, propName, this, tweenStartTime);
@@ -562,7 +563,7 @@ export class JSAnimation extends Timer {
             let inlineValue = noOriginalValueSymbol;
             let toValue = tweenToValue;
             if (isFromToValue) {
-              const fromValue = isFirstFrameValues ? firstFromValue : isFromToArray ? tweenToValue[0] : tweenFromValue;
+              const fromValue = isZeroDurationKeyframe ? tweenToValue : isFirstFrameValues ? firstFromValue : isFromToArray ? tweenToValue[0] : tweenFromValue;
               const fromValueFunc = isFirstFrameValues || isFromToArray ? getValueResolver(fromValue, target, ti, tl, prevSiblingTween) : null;
               if (fromValueFunc) fromFunc = fromValueFunc;
               const resolvedFromValue = fromValueFunc ? fromValueFunc() : fromValue;
@@ -632,7 +633,7 @@ export class JSAnimation extends Timer {
 
             if (toOperator) {
               // A set value is its own from value, so its operator applies once.
-              toNumber = isSetValue ? fromNumber : getRelativeValue(fromNumber, toNumber, toOperator);
+              toNumber = isSetValue || isZeroDurationKeyframe ? fromNumber : getRelativeValue(fromNumber, toNumber, toOperator);
             }
 
             // Values homogenization in cases of type difference between "from" and "to"
@@ -703,7 +704,7 @@ export class JSAnimation extends Timer {
               _value: null,
               _toFunc: toFunc,
               // Store noop in _fromFunc for a literal start value so no tween needs a _hasFromValue field.
-              _fromFunc: fromFunc || (hasFromValue || isFromToArray || isFirstFrameValues ? noop : null),
+              _fromFunc: isZeroDurationKeyframe && toFunc ? toFunc : fromFunc || (hasFromValue || isFromToArray || isFirstFrameValues || isZeroDurationKeyframe ? noop : null),
               _ease: parseEase(tweenEasing),
               _fromNumbers: fromNumbers ? cloneArray(fromNumbers) : emptyArray,
               _toNumbers: toNumbers ? cloneArray(toNumbers) : emptyArray,

@@ -665,6 +665,50 @@ test('Eases a duration 0 animation over the duration it is stretched to', () => 
   } finally { animation.cancel(); }
 });
 
+test('Snaps a zero-duration keyframe to its value at the start', () => {
+  const target = { opacity: 1 };
+  const animation = animate(target, {
+    opacity: [{ to: 0, duration: 0 }, { to: 1, duration: 500 }],
+    ease: 'linear',
+    autoplay: false,
+  });
+  try {
+    assert.equal(target.opacity, 0);
+    animation.seek(250);
+    assert.ok(Math.abs(target.opacity - 0.5) < 1e-6);
+    animation.seek(0);
+    assert.equal(target.opacity, 0);
+  } finally {
+    animation.cancel();
+  }
+});
+
+test('Snaps a lone zero-duration keyframe to its value at the start', () => {
+  const target = { opacity: 1 };
+  const animation = animate(target, {
+    opacity: [{ to: 0, duration: 0 }],
+    autoplay: false,
+  });
+  try {
+    assert.equal(target.opacity, 0);
+  } finally {
+    animation.cancel();
+  }
+});
+
+test('Applies a relative zero-duration keyframe operator once', () => {
+  const target = { x: 10 };
+  const animation = animate(target, {
+    x: [{ to: '+=5', duration: 0 }, { to: 20, duration: 100 }],
+    autoplay: false,
+  });
+  try {
+    assert.equal(target.x, 15);
+  } finally {
+    animation.cancel();
+  }
+});
+
 test('Animates an animatable property of duration 0 over the duration given to its setter', () => {
   const target = { x: 0 };
   const animatable = createAnimatable(target, { x: 0, ease: 'linear' });
