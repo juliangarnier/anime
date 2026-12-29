@@ -4,6 +4,7 @@ import {
 
 import {
   createScope,
+  createTimer,
 } from '../../dist/modules/index.js';
 
 suite('Scope', () => {
@@ -44,6 +45,21 @@ suite('Scope', () => {
     const ref = { nativeElement: $root };
     const scope = createScope({ root: ref });
     expect(scope.root).to.equal($root);
+  });
+
+  test('Only keeps what addOnce() and keepTime() declare between refreshes', () => {
+    const scope = createScope().add(self => {
+      createTimer();
+      self.addOnce(() => { createTimer() });
+      createTimer();
+      self.keepTime(() => createTimer());
+      createTimer();
+    });
+    expect(scope.revertibles.length).to.equal(3);
+    expect(scope.revertiblesOnce.length).to.equal(2);
+    scope.refresh();
+    expect(scope.revertibles.length).to.equal(3);
+    scope.revert();
   });
 
 });
