@@ -271,6 +271,10 @@ suite('Utils', () => {
     expect(child2._next).to.equal(null);
   });
 
+  test('utils.randomPick keeps a surrogate pair together', () => {
+    expect(utils.randomPick('🌱')).to.equal('🌱');
+  });
+
   test('utils.shuffle', () => {
     const array = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
     const sum = array.reduce((a, b) => a + b, 0);
