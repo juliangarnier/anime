@@ -45,9 +45,12 @@ export const createSeededRandom = (seed, seededMin = 0, seededMax = 1, seededDec
  *
  * @template T
  * @param    {String|Array<T>} items - The array or string to pick from
- * @return   {String|T} A random element from the array or character from the string
+ * @return   {String|T} A random element from the array or Unicode code point from the string
  */
-export const randomPick = items => items[random(0, items.length - 1)];
+export const randomPick = items => {
+  const values = typeof items === 'string' && /[\uD800-\uDBFF]/.test(items) ? [...items] : items;
+  return values[random(0, values.length - 1)];
+};
 
 /**
  * Shuffles an array in-place using the Fisher-Yates algorithm
