@@ -177,19 +177,21 @@ export class Scope {
    * @return {this}
    */
   addOnce(scopeConstructorCallback) {
-    this.once = true;
     if (isFnc(scopeConstructorCallback)) {
       const currentIndex = this.onceIndex++;
       const tracked = this.constructorsOnce[currentIndex];
       if (tracked) return this;
       const constructor = /** @type {ScopeConstructorCallback} */(scopeConstructorCallback);
       this.constructorsOnce[currentIndex] = constructor;
+      const previousOnce = this.once;
+      this.once = true;
       this.execute(() => {
         const revertConstructor = constructor(this);
         if (isFnc(revertConstructor)) {
           this.revertConstructorsOnce.push(revertConstructor);
         }
       });
+      this.once = previousOnce;
     }
     return this;
   }
@@ -199,16 +201,21 @@ export class Scope {
    * @return {Tickable}
    */
   keepTime(cb) {
-    this.once = true;
     const currentIndex = this.onceIndex++;
     const tracked = /** @type {(scope: this) => Tickable} */(this.constructorsOnce[currentIndex]);
-    if (isFnc(tracked)) return tracked(this);
-    const constructor = /** @type {(scope: this) => Tickable} */(keepTime(cb));
-    this.constructorsOnce[currentIndex] = constructor;
+    const previousOnce = this.once;
+    this.once = true;
     let trackedTickable;
-    this.execute(() => {
-      trackedTickable = constructor(this);
-    });
+    if (isFnc(tracked)) {
+      trackedTickable = tracked(this);
+    } else {
+      const constructor = /** @type {(scope: this) => Tickable} */(keepTime(cb));
+      this.constructorsOnce[currentIndex] = constructor;
+      this.execute(() => {
+        trackedTickable = constructor(this);
+      });
+    }
+    this.once = previousOnce;
     return trackedTickable;
   }
 
